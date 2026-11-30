@@ -35,6 +35,7 @@ from urllib.request import Request, urlopen
 from yt_dlp.utils import sanitize_filename
 
 from descargador.motor import segmentos as plan
+from descargador.motor.limitador import LIMITADOR
 from descargador.motor.segmentos import Segmento
 
 # Algunos servidores rechazan a los programas que no se presentan como un navegador.
@@ -345,9 +346,13 @@ class _DescargaSegmentada:
                         # read1() devuelve en cuanto llega ALGO (hasta 256 KB), sin esperar
                         # a juntar el bloque entero: con un servidor lento, el progreso y
                         # la cancelación responden enseguida.
-                        bloque = respuesta.read1(TAMANO_BLOQUE)
+                        bloque = respuesta.read1(LIMITADOR.bloque_recomendado(TAMANO_BLOQUE))
                         if not bloque:
                             raise ConnectionError("el servidor cortó la conexión")
+                        # Permiso del limitador de velocidad (espera si vamos demasiado
+                        # rápido). FUERA del candado: mientras esta conexión espera su
+                        # turno, las demás deben poder seguir anotando lo suyo.
+                        LIMITADOR.consumir(len(bloque))
                         with self.candado:
                             # Otra conexión puede habernos "robado" la segunda mitad de
                             # nuestro trozo mientras leíamos: solo escribimos hasta el fin
@@ -395,7 +400,8 @@ def _una_conexion(respuesta, carpeta: Path, al_progresar: CallbackArchivo,
     try:
         with respuesta, open(temporal, "wb") as salida:
             al_progresar(destino.name, 0, total, None, 1)
-            while bloque := respuesta.read(TAMANO_BLOQUE):
+            while bloque := respuesta.read1(LIMITADOR.bloque_recomendado(TAMANO_BLOQUE)):
+                LIMITADOR.consumir(len(bloque))
                 salida.write(bloque)
                 descargado += len(bloque)
                 bytes_desde_aviso += len(bloque)

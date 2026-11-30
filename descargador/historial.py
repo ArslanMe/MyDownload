@@ -24,9 +24,10 @@ ESTADOS = {
     "error": "Error",
     "cancelada": "Cancelada",
     "detenida": "Detenida",       # estaba pendiente cuando se cerró el programa
+    "esperando": "Reintento…",    # falló y se reintentará sola dentro de un rato
 }
 # Las que se pueden volver a lanzar con "Reintentar".
-REINTENTABLES = {"error", "cancelada", "detenida"}
+REINTENTABLES = {"error", "cancelada", "detenida", "esperando"}
 
 
 @dataclass
@@ -39,6 +40,7 @@ class Descarga:
     estado: str = "en_cola"
     mensaje: str = ""   # detalle del error, si lo hubo
     directo: bool = False
+    reintentos: int = 0  # reintentos automáticos ya hechos desde el último éxito o Reintentar
 
 
 def cargar() -> list[Descarga]:
@@ -54,7 +56,7 @@ def cargar() -> list[Descarga]:
             d = Descarga(**elemento)
         except TypeError:
             continue  # un elemento con campos raros: lo saltamos en vez de fallar
-        if d.estado in ("en_cola", "activa"):
+        if d.estado in ("en_cola", "activa", "esperando"):
             # Lo que estaba pendiente al cerrar NO arranca solo al abrir: queda
             # "Detenida" y el usuario decide cuándo seguir con "Reintentar".
             d.estado = "detenida"
