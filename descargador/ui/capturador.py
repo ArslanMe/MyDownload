@@ -39,6 +39,7 @@ from descargador.motor.capturador import (
     formatear_tamano,
     parece_descargable,
 )
+from descargador.ui import tema
 from descargador.ui.hilo_capturador import HiloCapturador
 from descargador.ui.vistas import PanelVistas
 
@@ -46,7 +47,14 @@ COLUMNAS = ["Nombre", "Tipo", "Tamaño", "Servidor", "Disponibilidad"]
 COL_NOMBRE, COL_TIPO, COL_TAMANO, COL_SERVIDOR, COL_DISPONIBLE = range(len(COLUMNAS))
 ROL_ENLACE = Qt.UserRole   # en cada fila de enlace guardamos su objeto Enlace
 
-VERDE, ROJO = QColor("#2e7d32"), QColor("#c62828")
+
+def _colores() -> tuple[QColor, QColor]:
+    """Verde y rojo para "En línea"/"Fuera de línea". Sobre fondo oscuro, los tonos
+    oscuros apenas se leen: usamos versiones claras de los mismos colores."""
+    if tema.es_oscuro():
+        return QColor("#81c784"), QColor("#ef9a9a")
+    return QColor("#2e7d32"), QColor("#c62828")
+
 AJUSTE_PORTAPAPELES = "capturador/vigilar_portapapeles"
 
 
@@ -263,7 +271,7 @@ class PanelCapturador(QWidget):
         if self.arbol.indexOfTopLevelItem(provisional) < 0:
             return
         provisional.setText(COL_DISPONIBLE, "Error")
-        provisional.setForeground(COL_DISPONIBLE, QBrush(ROJO))
+        provisional.setForeground(COL_DISPONIBLE, QBrush(_colores()[1]))
         provisional.setToolTip(COL_DISPONIBLE, mensaje)
         provisional.setToolTip(COL_NOMBRE, mensaje)
 
@@ -395,6 +403,14 @@ class PanelCapturador(QWidget):
 
     # ---- Pintar filas ----
 
+    def repintar_colores(self) -> None:
+        """Tras cambiar el tema: vuelve a pintar cada fila con los colores nuevos."""
+        self.arbol.blockSignals(True)
+        for paquete in self._paquetes_con_captura():
+            for fila in _hijos(paquete):
+                self._pintar(fila, fila.data(COL_NOMBRE, ROL_ENLACE))
+        self.arbol.blockSignals(False)
+
     def _pintar(self, fila: QTreeWidgetItem, enlace: Enlace) -> None:
         fila.setData(COL_NOMBRE, ROL_ENLACE, enlace)
         fila.setText(COL_NOMBRE, enlace.nombre)
@@ -408,8 +424,9 @@ class PanelCapturador(QWidget):
                          enlace.nombre == enlace.url else "—")
             fila.setForeground(COL_DISPONIBLE, QBrush())
         else:
+            verde, rojo = _colores()
             fila.setText(COL_DISPONIBLE, "En línea" if enlace.disponible else "Fuera de línea")
-            fila.setForeground(COL_DISPONIBLE, QBrush(VERDE if enlace.disponible else ROJO))
+            fila.setForeground(COL_DISPONIBLE, QBrush(verde if enlace.disponible else rojo))
         fila.setToolTip(COL_DISPONIBLE, enlace.detalle)
 
     def _pintar_paquete(self, paquete: QTreeWidgetItem) -> None:

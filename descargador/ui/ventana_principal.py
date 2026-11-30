@@ -16,22 +16,27 @@ import math
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QThread, QTimer, QUrl
+from PySide6.QtCore import QSettings, QSize, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QSpinBox,
+    QSplitter,
     QStyle,
+    QSystemTrayIcon,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -39,7 +44,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from descargador import historial
+from descargador import categorias, historial
 from descargador.config import CARPETA_DESCARGAS
 from descargador.historial import ESTADOS, REINTENTABLES, Descarga
 from descargador.motor.descarga import (
@@ -48,12 +53,15 @@ from descargador.motor.descarga import (
     Progreso,
     buscar_formato,
     es_error_definitivo,
+    es_sitio_de_video,
     formatear_velocidad,
 )
 from descargador.motor import archivo
 from descargador.motor.limitador import LIMITADOR
 from descargador.ui.opciones import DialogoOpciones, ValoresOpciones
 from descargador.motor.listas import Lista, carpeta_para_lista, tipo_enlace
+from descargador.ui import tema
+from descargador.ui.bandeja import Bandeja
 from descargador.ui.capturador import PanelCapturador
 from descargador.ui.hilo_actualizacion import HiloActualizacion
 from descargador.ui.hilo_analisis import HiloAnalisis
@@ -74,6 +82,11 @@ AJUSTE_REINTENTOS = "reintentos/maximo"
 AJUSTE_ESPERA = "reintentos/espera"
 AJUSTE_LIMITAR = "limitador/activo"
 AJUSTE_LIMITE_KB = "limitador/kb_por_segundo"
+AJUSTE_TEMA = "apariencia/tema"
+AJUSTE_BANDEJA = "bandeja/al_cerrar"
+AJUSTE_AVISAR = "bandeja/avisar"
+AJUSTE_BANDEJA_EXPLICADA = "bandeja/explicada"
+AJUSTE_CATEGORIA = "vista/categoria"
 SIMULTANEAS_POR_DEFECTO = 3
 
 # Cada celda de Qt puede guardar datos "invisibles" además del texto, en distintos
@@ -130,6 +143,21 @@ class VentanaPrincipal(QMainWindow):
         self.reloj_reintentos.timeout.connect(self._revisar_reintentos)
         self.reloj_reintentos.start()
 
+        # Recuento de categorías "con retardo", como el guardado: al añadir 500 filas de
+        # una lista se recuenta una sola vez, no 500.
+        self.temporizador_categorias = QTimer(self)
+        self.temporizador_categorias.setSingleShot(True)
+        self.temporizador_categorias.setInterval(150)
+        self.temporizador_categorias.timeout.connect(self._refrescar_categorias)
+
+        # Velocidad actual de cada descarga activa (para el texto del icono de la bandeja).
+        self.velocidades: dict[int, float] = {}
+        # Avisos de "terminada"/"error" pendientes de mostrar: se agrupan durante 1,5 s
+        # para que 30 vídeos de una lista no lancen 30 notificaciones seguidas.
+        self.avisos: dict[str, list[str]] = {"completadas": [], "errores": []}
+        self.saliendo = False    # True cuando se sale de verdad (no solo esconder)
+        self.bandeja: Bandeja | None = None   # se crea al final, si Windows tiene bandeja
+
         # Guardado "con retardo" (debounce): cuando algo cambia no guardamos al instante,
         # sino 1 s después. Si en ese segundo cambian 50 cosas (p. ej. al añadir una
         # lista), el temporizador se reinicia cada vez y se guarda UNA sola vez al final.
@@ -142,6 +170,11 @@ class VentanaPrincipal(QMainWindow):
         # en Windows van al Registro (HKEY_CURRENT_USER\Software\Descargador).
         self.ajustes = QSettings()
         self.carpeta = Path(self.ajustes.value(AJUSTE_CARPETA, str(CARPETA_DESCARGAS)))
+
+        # Tema claro/oscuro: lo aplicamos antes de crear los controles para que la ventana
+        # aparezca ya con los colores buenos.
+        self.gestor_tema = tema.GestorTema(QApplication.instance(),
+                                           self.ajustes.value(AJUSTE_TEMA, tema.AUTOMATICO))
 
         # 1) Creamos los controles (widgets).
         self.campo_url = QLineEdit()
@@ -202,9 +235,18 @@ class VentanaPrincipal(QMainWindow):
         fila_superior.addWidget(self.selector_formato)
         fila_superior.addWidget(self.boton_descargar)
 
-        disposicion = QVBoxLayout()             # vertical: fila superior encima de la tabla
+        # Panel de categorías a la izquierda de la tabla, como en IDM. Un QSplitter deja
+        # que el usuario arrastre la separación entre los dos.
+        self.lista_categorias = self._crear_categorias()
+        divisor = QSplitter(Qt.Horizontal)
+        divisor.addWidget(self.lista_categorias)
+        divisor.addWidget(self.tabla)
+        divisor.setStretchFactor(1, 1)          # al agrandar, crece la tabla
+        divisor.setSizes([190, 800])
+
+        disposicion = QVBoxLayout()             # vertical: fila superior encima del resto
         disposicion.addLayout(fila_superior)
-        disposicion.addWidget(self.tabla)
+        disposicion.addWidget(divisor)
 
         pagina_descargas = QWidget()
         pagina_descargas.setLayout(disposicion)
@@ -236,6 +278,10 @@ class VentanaPrincipal(QMainWindow):
         self._aplicar_limite()
 
         self._cargar_historial()
+        self._refrescar_categorias()
+        self._crear_bandeja()
+        # Al cambiar de tema, el capturador repinta sus colores (verde/rojo).
+        self.gestor_tema.cambiado.connect(self.capturador.repintar_colores)
 
         # Buscamos actualizaciones de yt-dlp en segundo plano nada más abrir.
         self.hilo_actualizacion = HiloActualizacion(version_yt_dlp)
@@ -348,7 +394,7 @@ class VentanaPrincipal(QMainWindow):
         if tipo == "lista":
             self._leer_lista(url, carpeta, formato)
         else:
-            self._encolar(url, url, carpeta, formato)
+            self._encolar(url, url, carpeta, formato, es_video=es_sitio_de_video(url))
 
     def _preguntar_video_o_lista(self) -> str | None:
         """Cuadro de diálogo con botones propios. Devuelve "video", "lista" o None."""
@@ -445,7 +491,7 @@ class VentanaPrincipal(QMainWindow):
             for enlace, subcarpeta in seleccion:
                 carpeta = carpeta_para_lista(self.carpeta, subcarpeta) if subcarpeta else self.carpeta
                 self._encolar(enlace.nombre, enlace.url, carpeta, formato,
-                              directo=not enlace.es_video_web)
+                              directo=not enlace.es_video_web, es_video=enlace.es_video_web)
         finally:
             self.tabla.setUpdatesEnabled(True)
         self.pestanas.setCurrentIndex(0)  # mostramos la pestaña Descargas
@@ -501,7 +547,7 @@ class VentanaPrincipal(QMainWindow):
         self.tabla.setUpdatesEnabled(False)
         try:
             for entrada in lista.entradas:
-                self._encolar(entrada.titulo, entrada.url, carpeta, formato)
+                self._encolar(entrada.titulo, entrada.url, carpeta, formato, es_video=True)
         finally:
             # "finally" se ejecuta SIEMPRE, incluso si algo falla dentro del try:
             # así nunca se queda la tabla sin repintar.
@@ -520,10 +566,10 @@ class VentanaPrincipal(QMainWindow):
     # ---- La cola ----
 
     def _encolar(self, nombre: str, url: str, carpeta: Path, formato: Formato,
-                 directo: bool = False) -> None:
+                 directo: bool = False, es_video: bool | None = None) -> None:
         """Añade una fila "En cola" y, si hay hueco, la arranca enseguida."""
         d = Descarga(url=url, nombre=nombre, carpeta=str(carpeta), formato=formato.id,
-                     directo=directo)
+                     directo=directo, es_video=es_video)
         id_descarga = self._agregar(d)
         self.cola[id_descarga] = d
         self._arrancar_siguientes()
@@ -569,9 +615,11 @@ class VentanaPrincipal(QMainWindow):
         if p.titulo and p.titulo != d.nombre:
             d.nombre = p.titulo
             self.tabla.item(fila, COL_NOMBRE).setText(p.titulo)
+            self.temporizador_categorias.start()   # el nombre real puede cambiar el tipo
         if p.directo and not d.directo:
             d.directo = True
             self.tabla.item(fila, COL_FORMATO).setText(TEXTO_ARCHIVO)
+            self.temporizador_categorias.start()
 
         barra: QProgressBar = self.tabla.cellWidget(fila, COL_PROGRESO)
         if p.porcentaje is None:
@@ -581,6 +629,7 @@ class VentanaPrincipal(QMainWindow):
             barra.setValue(int(p.porcentaje))
 
         self.tabla.item(fila, COL_VELOCIDAD).setText(formatear_velocidad(p.velocidad))
+        self.velocidades[id_descarga] = p.velocidad or 0
 
         if p.estado == "descargando":
             texto = f"Descargando {p.parte}".strip()
@@ -595,6 +644,7 @@ class VentanaPrincipal(QMainWindow):
             return
         self.descargas[id_descarga].reintentos = 0
         self._cambiar_estado(id_descarga, "completada")
+        self._avisar("completadas", self.descargas[id_descarga].nombre)
 
     def al_fallar(self, id_descarga: int, mensaje: str) -> None:
         if self._fila_de(id_descarga) is None or self.cerrando:
@@ -617,6 +667,7 @@ class VentanaPrincipal(QMainWindow):
             self._revisar_reintentos()   # pinta ya la cuenta atrás
         else:
             self._cambiar_estado(id_descarga, "error")
+            self._avisar("errores", d.nombre)
 
     def _revisar_reintentos(self) -> None:
         """Cada segundo: actualiza la cuenta atrás y pasa a la cola las que ya tocan."""
@@ -649,7 +700,10 @@ class VentanaPrincipal(QMainWindow):
             self.ajustes.value(AJUSTE_REINTENTOS, 3, type=int),
             self.ajustes.value(AJUSTE_ESPERA, 30, type=int),
             self.accion_limitar.isChecked(),
-            self.ajustes.value(AJUSTE_LIMITE_KB, 1024, type=int))
+            self.ajustes.value(AJUSTE_LIMITE_KB, 1024, type=int),
+            self.gestor_tema.preferencia,
+            self.ajustes.value(AJUSTE_BANDEJA, True, type=bool),
+            self.ajustes.value(AJUSTE_AVISAR, True, type=bool))
         dialogo = DialogoOpciones(actuales, self)
         if dialogo.exec() != DialogoOpciones.Accepted:
             return
@@ -659,6 +713,10 @@ class VentanaPrincipal(QMainWindow):
         self.ajustes.setValue(AJUSTE_LIMITE_KB, nuevos.limite_kb)
         self.accion_limitar.setChecked(nuevos.limitar)   # dispara al_conmutar_limite si cambia
         self._aplicar_limite()
+        self.ajustes.setValue(AJUSTE_TEMA, nuevos.tema)
+        self.ajustes.setValue(AJUSTE_BANDEJA, nuevos.bandeja)
+        self.ajustes.setValue(AJUSTE_AVISAR, nuevos.avisar)
+        self.gestor_tema.elegir(nuevos.tema)
 
     def al_conmutar_limite(self, activo: bool) -> None:
         self.ajustes.setValue(AJUSTE_LIMITAR, activo)
@@ -691,7 +749,21 @@ class VentanaPrincipal(QMainWindow):
     def closeEvent(self, evento: QCloseEvent) -> None:
         """Qt llama a este método al cerrar la ventana. Si hay descargas en curso o en
         cola, preguntamos; si el usuario acepta, las detenemos (quedarán guardadas como
-        "Detenida" para seguir otro día) y esperamos a que paren los hilos."""
+        "Detenida" para seguir otro día) y esperamos a que paren los hilos.
+
+        Con la bandeja activada, la X de la ventana NO sale: solo la esconde. Para salir
+        de verdad está "Salir" en el menú del icono de la bandeja (ver salir())."""
+        if (not self.saliendo and self.bandeja is not None
+                and self.ajustes.value(AJUSTE_BANDEJA, True, type=bool)):
+            evento.ignore()      # no se cierra...
+            self.hide()          # ...solo se esconde; las descargas siguen
+            if not self.ajustes.value(AJUSTE_BANDEJA_EXPLICADA, False, type=bool):
+                self.ajustes.setValue(AJUSTE_BANDEJA_EXPLICADA, True)
+                self.bandeja.avisar("El Descargador sigue abierto",
+                                    "Las descargas continúan. Para salir, usa «Salir» en el "
+                                    "menú de este icono.")
+            return
+
         if self.hilos or self.cola or self.reintentar_en:
             en_cola = len(self.cola) + len(self.reintentar_en)
             respuesta = QMessageBox.question(
@@ -702,6 +774,7 @@ class VentanaPrincipal(QMainWindow):
             )
             if respuesta != QMessageBox.Yes:
                 evento.ignore()  # no se cierra
+                self.saliendo = False
                 return
 
         self.cerrando = True
@@ -728,7 +801,130 @@ class VentanaPrincipal(QMainWindow):
         self.capturador.detener_todo()
         for hilo in [self.hilo_actualizacion, *self.hilos_analisis, *self.capturador.hilos]:
             _esperar_o_cortar(hilo)
+        if self.bandeja is not None:
+            self.bandeja.hide()
         evento.accept()
+        # main.py desactiva "salir al cerrar la última ventana" (si no, esconder la
+        # ventana en la bandeja cerraría el programa): aquí salimos explícitamente.
+        QApplication.quit()
+
+    # ---- Categorías ----
+
+    def _crear_categorias(self) -> QListWidget:
+        lista = QListWidget()
+        icono = self.style().standardIcon
+        iconos = {categorias.TODAS: QStyle.SP_DirHomeIcon,
+                  categorias.SIN_TERMINAR: QStyle.SP_BrowserReload,
+                  categorias.TERMINADAS: QStyle.SP_DialogApplyButton,
+                  "Vídeo": QStyle.SP_MediaPlay, "Música": QStyle.SP_MediaVolume,
+                  "Documentos": QStyle.SP_FileIcon, "Programas": QStyle.SP_ComputerIcon,
+                  "Comprimidos": QStyle.SP_DriveFDIcon, "Imágenes": QStyle.SP_DesktopIcon,
+                  "Otros": QStyle.SP_FileLinkIcon}
+        claves = [*categorias.POR_ESTADO, None, *categorias.POR_TIPO]   # None = separador
+        for clave in claves:
+            if clave is None:
+                separador = QListWidgetItem()
+                separador.setFlags(Qt.NoItemFlags)   # ni se selecciona ni se pulsa
+                separador.setSizeHint(QSize(0, 10))  # un hueco de 10 píxeles de alto
+                lista.addItem(separador)
+                continue
+            item = QListWidgetItem(icono(iconos[clave]), "")
+            item.setData(Qt.UserRole, clave)
+            lista.addItem(item)
+        self.categoria_actual = self.ajustes.value(AJUSTE_CATEGORIA, categorias.TODAS)
+        if self.categoria_actual not in [*categorias.POR_ESTADO, *categorias.POR_TIPO]:
+            self.categoria_actual = categorias.TODAS
+        lista.setCurrentRow(claves.index(self.categoria_actual))
+        lista.currentItemChanged.connect(self._al_elegir_categoria)
+        lista.setMinimumWidth(150)
+        return lista
+
+    def _al_elegir_categoria(self, item: QListWidgetItem | None) -> None:
+        if item is None or item.data(Qt.UserRole) is None:
+            return
+        self.categoria_actual = item.data(Qt.UserRole)
+        self.ajustes.setValue(AJUSTE_CATEGORIA, self.categoria_actual)
+        # Las filas que van a ocultarse no deben quedar seleccionadas: si no, "Quitar"
+        # o "Cancelar" actuarían sobre descargas que no se ven.
+        self.tabla.clearSelection()
+        self._refrescar_categorias()
+
+    def _refrescar_categorias(self) -> None:
+        """Recuenta cada categoría, actualiza sus textos y oculta las filas que no tocan."""
+        cuentas = {clave: 0 for clave in [*categorias.POR_ESTADO, *categorias.POR_TIPO]}
+        for id_descarga, d in self.descargas.items():
+            cuentas[categorias.TODAS] += 1
+            terminada = d.estado == "completada"
+            cuentas[categorias.TERMINADAS if terminada else categorias.SIN_TERMINAR] += 1
+            cuentas[categorias.categoria_de(d)] += 1
+            fila = self._fila_de(id_descarga)
+            if fila is not None:
+                self.tabla.setRowHidden(fila, not categorias.pertenece(d, self.categoria_actual))
+        for i in range(self.lista_categorias.count()):
+            item = self.lista_categorias.item(i)
+            clave = item.data(Qt.UserRole)
+            if clave is not None:
+                nombre = categorias.POR_ESTADO.get(clave, clave)
+                item.setText(f"{nombre} ({cuentas[clave]})" if cuentas[clave] else nombre)
+
+    # ---- Bandeja del sistema y avisos ----
+
+    def _crear_bandeja(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            self.bandeja = None     # sin bandeja: cerrar la ventana = salir, como antes
+            return
+        self.bandeja = Bandeja(self.windowIcon(), [self.accion_limitar], self)
+        self.bandeja.mostrar_ventana.connect(self.mostrar)
+        self.bandeja.salir.connect(self.salir)
+        self.bandeja.show()
+        # Mantenemos su texto al día con el mismo reloj de 1 s de los reintentos.
+        self.reloj_reintentos.timeout.connect(self._actualizar_bandeja)
+
+    def mostrar(self) -> None:
+        self.showNormal()        # por si estaba minimizada
+        self.raise_()            # delante de las demás ventanas
+        self.activateWindow()    # y con el foco del teclado
+
+    def salir(self) -> None:
+        self.saliendo = True
+        self.close()             # closeEvent hace el resto (preguntar, detener, guardar)
+
+    def _actualizar_bandeja(self) -> None:
+        activas = len(self.hilos)
+        if activas:
+            velocidad = formatear_velocidad(sum(self.velocidades.values()))
+            texto = f"Descargador: {activas} descargando · {velocidad}"
+        else:
+            texto = "Descargador: sin descargas en curso"
+        esperando = len(self.cola) + len(self.reintentar_en)
+        if esperando:
+            texto += f"\n{esperando} esperando"
+        self.bandeja.setToolTip(texto)
+
+    def _avisar(self, tipo: str, nombre: str) -> None:
+        """Encola un aviso. Solo se muestra si el usuario NO está mirando la ventana: si
+        la está viendo, ya se entera por la tabla."""
+        if (self.bandeja is None or self.cerrando
+                or not self.ajustes.value(AJUSTE_AVISAR, True, type=bool)):
+            return
+        if self.isVisible() and self.isActiveWindow():
+            return
+        self.avisos[tipo].append(nombre)
+        QTimer.singleShot(1500, self._mostrar_avisos)
+
+    def _mostrar_avisos(self) -> None:
+        completadas, errores = self.avisos["completadas"], self.avisos["errores"]
+        if not completadas and not errores:
+            return   # otro singleShot ya los mostró todos juntos
+        if errores:
+            titulo = "Error en una descarga" if len(errores) == 1 else f"{len(errores)} descargas con error"
+            self.bandeja.avisar(titulo, "\n".join(errores[:3]))
+        elif len(completadas) == 1:
+            self.bandeja.avisar("Descarga completada", completadas[0])
+        else:
+            self.bandeja.avisar(f"{len(completadas)} descargas completadas",
+                                "\n".join(completadas[:3]) + ("\n…" if len(completadas) > 3 else ""))
+        self.avisos = {"completadas": [], "errores": []}
 
     # ---- Historial ----
 
@@ -783,7 +979,9 @@ class VentanaPrincipal(QMainWindow):
         item_estado.setToolTip(d.mensaje)
         self.tabla.setItem(fila, COL_ESTADO, item_estado)
 
+        self.tabla.setRowHidden(fila, not categorias.pertenece(d, self.categoria_actual))
         self.temporizador_guardado.start()  # (re)inicia la cuenta de 1 s
+        self.temporizador_categorias.start()
         return id_descarga
 
     def _cambiar_estado(self, id_descarga: int, estado: str) -> None:
@@ -801,7 +999,10 @@ class VentanaPrincipal(QMainWindow):
                 barra.setRange(0, 100)
             if estado == "completada":
                 barra.setValue(100)
+        if estado != "activa":
+            self.velocidades.pop(id_descarga, None)
         self.temporizador_guardado.start()
+        self.temporizador_categorias.start()   # p. ej. pasa de "Sin terminar" a "Terminadas"
         self._actualizar_acciones()
 
     def _fila_de(self, id_descarga: int) -> int | None:
@@ -824,7 +1025,9 @@ class VentanaPrincipal(QMainWindow):
         if d.estado != "completada":
             # Lo bajado a medias (el .part y su estado) ya no se va a reanudar: fuera.
             archivo.descartar_parcial(d.url, Path(d.carpeta))
+        self.velocidades.pop(id_descarga, None)
         self.temporizador_guardado.start()
+        self.temporizador_categorias.start()
 
     def _ids_seleccionados(self) -> list[int]:
         filas = self.tabla.selectionModel().selectedRows()  # una entrada por fila

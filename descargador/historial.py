@@ -41,6 +41,10 @@ class Descarga:
     mensaje: str = ""   # detalle del error, si lo hubo
     directo: bool = False
     reintentos: int = 0  # reintentos automáticos ya hechos desde el último éxito o Reintentar
+    # ¿Es un vídeo de una web que conoce yt-dlp? Se apunta al añadirla (casi siempre ya lo
+    # sabemos) para no tener que preguntárselo a yt-dlp cada vez: ver categorias.py.
+    # None = no se sabe (descargas guardadas por versiones anteriores del programa).
+    es_video: bool | None = None
 
 
 def cargar() -> list[Descarga]:

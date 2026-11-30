@@ -22,6 +22,9 @@ Pega un enlace y el programa decide cómo bajarlo:
 - **Reanudar**: una descarga cancelada, cortada o interrumpida al cerrar el programa sigue **por donde iba** con *Reintentar*, sin volver a bajar lo que ya tenía. Antes de continuar se comprueba que el archivo del servidor no ha cambiado; si cambió, empieza de cero.
 - **Reintentos automáticos**: si una descarga falla por un corte o un error del servidor, se reintenta sola tras una cuenta atrás (3 veces, cada 30 s, por defecto), siguiendo por donde iba. Los errores que no se arreglan solos (enlace inexistente, vídeo privado…) no se reintentan.
 - **Limitador de velocidad**: el botón *Limitar velocidad* frena todas las descargas juntas (archivos y vídeos) a la velocidad elegida en *Opciones*, para seguir navegando o en videollamadas mientras descargas. Se aplica al momento, también a las descargas en marcha.
+- **Categorías** a la izquierda, como en IDM: Todas, Sin terminar, Terminadas, Vídeo, Música, Documentos, Programas, Comprimidos, Imágenes y Otros, con su contador.
+- **Icono en la bandeja** (junto al reloj): cerrar la ventana la esconde y las descargas siguen; avisa cuando terminan o fallan (agrupando los avisos). Para salir, *Salir* en el menú del icono. Se puede desactivar en *Opciones*.
+- **Modo oscuro**: *Automático* (sigue a Windows, incluso si lo cambias con el programa abierto), *Claro* u *Oscuro*, en *Opciones*.
 - **Calidad**: mejor calidad, 1080p, 720p, 480p, 360p o solo audio (MP3).
 - **Cola de descargas**: eliges cuántas descargas van a la vez (1–10); las demás esperan "En cola".
 - **Cancelar, quitar y reintentar**: con la barra de herramientas o el botón derecho del ratón. Las descargas canceladas no dejan archivos a medias.
@@ -103,6 +106,7 @@ descargador/
 ├── entorno.py                 Al arrancar el .exe: FFmpeg/Deno en el PATH y registro de errores
 ├── autoprueba.py              Comprobación sin ventana (--autoprueba)
 ├── historial.py               Guarda/carga la lista de descargas (JSON)
+├── categorias.py              Categorías de la lista (Vídeo, Programas, Terminadas…)
 ├── motor/                     Lógica de descarga, SIN interfaz (se puede usar desde un script)
 │   ├── descarga.py            Decide el motor (yt-dlp o HTTP) y define las calidades
 │   ├── archivo.py             Descargador HTTP propio: varias conexiones y reanudación
@@ -115,7 +119,9 @@ descargador/
     ├── ventana_principal.py   Ventana, pestañas, tabla de descargas, cola y acciones
     ├── capturador.py          Pestaña "Capturador de enlaces"
     ├── vistas.py              Panel "Vistas" (filtros por tipo, servidor y disponibilidad)
-    ├── opciones.py            Diálogo "Opciones" (reintentos y limitador)
+    ├── opciones.py            Diálogo "Opciones" (reintentos, limitador, tema y bandeja)
+    ├── tema.py                Tema claro/oscuro, siguiendo a Windows
+    ├── bandeja.py             Icono en la bandeja del sistema y notificaciones
     ├── hilo_capturador.py     Analiza y comprueba enlaces en segundo plano (en paralelo)
     ├── hilo_descarga.py       Cada descarga corre en su propio hilo
     ├── hilo_analisis.py       Lee listas en segundo plano
@@ -126,7 +132,7 @@ descargador/
 
 | Qué | Dónde |
 |---|---|
-| Preferencias (calidad, carpeta, descargas a la vez, conexiones, reintentos, límite de velocidad, vigilar portapapeles) | Registro de Windows: `HKEY_CURRENT_USER\Software\Descargador` |
+| Preferencias (calidad, carpeta, descargas a la vez, conexiones, reintentos, límite de velocidad, tema, bandeja, categoría elegida, vigilar portapapeles) | Registro de Windows: `HKEY_CURRENT_USER\Software\Descargador` |
 | Lista de descargas | `%LOCALAPPDATA%\Descargador\descargas.json` |
 | Versiones nuevas de yt-dlp | `%LOCALAPPDATA%\Descargador\yt-dlp\` |
 | Registro de avisos y errores (solo el .exe) | `%LOCALAPPDATA%\Descargador\registro.txt` |
