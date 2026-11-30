@@ -9,11 +9,12 @@ Flujo de una descarga:
   3. Mientras haya hueco (menos de N descargas activas), la primera de la cola sale y
      arranca su propio HiloDescarga, que nos avisa mediante señales.
   4. Cuando un hilo termina, queda un hueco libre y arranca la siguiente de la cola.
+
+La lista completa se guarda en disco (historial.py) y se recupera al abrir.
 """
-from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QThread, QUrl
+from PySide6.QtCore import QSettings, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -35,7 +36,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from descargador import historial
 from descargador.config import CARPETA_DESCARGAS
+from descargador.historial import ESTADOS, REINTENTABLES, Descarga
 from descargador.motor.descarga import (
     FORMATOS,
     Formato,
@@ -64,13 +67,8 @@ SIMULTANEAS_POR_DEFECTO = 3
 # "roles". Qt.UserRole está reservado para lo que queramos: ahí guardamos el id.
 ROL_ID = Qt.UserRole
 
-
-@dataclass
-class Pendiente:
-    """Una descarga que espera su turno en la cola: todo lo necesario para arrancarla."""
-    url: str
-    carpeta: Path
-    formato: Formato
+# Para archivos normales (.exe, .pdf...) la calidad de vídeo no aplica.
+TEXTO_ARCHIVO = "Archivo"
 
 
 class VentanaPrincipal(QMainWindow):
@@ -86,10 +84,12 @@ class VentanaPrincipal(QMainWindow):
         # NO usamos el número de fila: al quitar la fila 0, la antigua fila 1 pasa a
         # ser la 0, y los avisos de su hilo acabarían pintándose en la fila equivocada.
         self.siguiente_id = 1
-        # La cola de espera {id: Pendiente}. Un dict de Python RECUERDA el orden en que
+        # TODAS las descargas de la tabla {id: Descarga}, terminen como terminen.
+        self.descargas: dict[int, Descarga] = {}
+        # La cola de espera {id: Descarga}. Un dict de Python RECUERDA el orden en que
         # se añadieron las claves, así que nos sirve de cola (el primero en entrar es el
         # primero en salir) y además permite sacar cualquier id al momento (al cancelar).
-        self.cola: dict[int, Pendiente] = {}
+        self.cola: dict[int, Descarga] = {}
         # Hilos activos {id: hilo}. ¡Importante! Si no guardamos una referencia,
         # Python podría borrar el objeto QThread mientras sigue corriendo.
         self.hilos: dict[int, HiloDescarga] = {}
@@ -103,15 +103,23 @@ class VentanaPrincipal(QMainWindow):
         self.celdas: dict[int, QTableWidgetItem] = {}
         self.cerrando = False
 
+        # Guardado "con retardo" (debounce): cuando algo cambia no guardamos al instante,
+        # sino 1 s después. Si en ese segundo cambian 50 cosas (p. ej. al añadir una
+        # lista), el temporizador se reinicia cada vez y se guarda UNA sola vez al final.
+        self.temporizador_guardado = QTimer(self)
+        self.temporizador_guardado.setSingleShot(True)   # dispara una vez, no en bucle
+        self.temporizador_guardado.setInterval(1000)
+        self.temporizador_guardado.timeout.connect(self._guardar_historial)
+
         # QSettings guarda preferencias entre sesiones sin que tengamos que elegir archivo:
-        # en Windows van al Registro (HKEY_CURRENT_USER\Software\Descargador),
-        # en Linux a un .conf y en Android a su almacenamiento propio.
+        # en Windows van al Registro (HKEY_CURRENT_USER\Software\Descargador).
         self.ajustes = QSettings()
         self.carpeta = Path(self.ajustes.value(AJUSTE_CARPETA, str(CARPETA_DESCARGAS)))
 
         # 1) Creamos los controles (widgets).
         self.campo_url = QLineEdit()
-        self.campo_url.setPlaceholderText("Pega aquí el enlace de un vídeo o una lista de YouTube…")
+        self.campo_url.setPlaceholderText(
+            "Pega aquí un enlace: vídeo, lista de YouTube o cualquier archivo (.exe, .pdf, .zip…)")
         self.campo_url.setClearButtonEnabled(True)
 
         # Desplegable de calidad. addItem(texto, dato): el texto es lo que se ve y el
@@ -119,7 +127,8 @@ class VentanaPrincipal(QMainWindow):
         self.selector_formato = QComboBox()
         for formato in FORMATOS:
             self.selector_formato.addItem(formato.nombre, formato)
-        self.selector_formato.setToolTip("Calidad y formato de las próximas descargas")
+        self.selector_formato.setToolTip(
+            "Calidad de las próximas descargas de vídeo (no afecta a archivos normales)")
         guardado = buscar_formato(self.ajustes.value(AJUSTE_FORMATO, ""))
         self.selector_formato.setCurrentIndex(FORMATOS.index(guardado))
 
@@ -173,6 +182,8 @@ class VentanaPrincipal(QMainWindow):
         self.statusBar().addPermanentWidget(self.etiqueta_version)
         self._mostrar_carpeta()
 
+        self._cargar_historial()
+
         # Buscamos actualizaciones de yt-dlp en segundo plano nada más abrir.
         self.hilo_actualizacion = HiloActualizacion(version_yt_dlp)
         self.hilo_actualizacion.actualizado.connect(self.al_actualizar_yt_dlp)
@@ -199,6 +210,11 @@ class VentanaPrincipal(QMainWindow):
         Si la desactivas, se desactiva en todos los sitios donde aparece."""
         icono = self.style().standardIcon  # iconos que trae Qt, sin archivos extra
 
+        self.accion_reintentar = QAction(icono(QStyle.SP_BrowserReload), "Reintentar", self)
+        self.accion_reintentar.setToolTip(
+            "Volver a poner en cola las descargas con error, canceladas o detenidas")
+        self.accion_reintentar.triggered.connect(self.reintentar_seleccion)
+
         self.accion_cancelar = QAction(icono(QStyle.SP_BrowserStop), "Cancelar", self)
         self.accion_cancelar.setToolTip("Detener las descargas seleccionadas")
         self.accion_cancelar.triggered.connect(self.cancelar_seleccion)
@@ -222,6 +238,7 @@ class VentanaPrincipal(QMainWindow):
         barra = self.addToolBar("Acciones")
         barra.setMovable(False)
         barra.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)  # icono + texto
+        barra.addAction(self.accion_reintentar)
         barra.addAction(self.accion_cancelar)
         barra.addAction(self.accion_quitar)
         barra.addSeparator()
@@ -235,7 +252,7 @@ class VentanaPrincipal(QMainWindow):
         # Menú del botón derecho en la tabla: con ActionsContextMenu, Qt construye el
         # menú solo, a partir de las acciones que le añadimos al widget.
         self.tabla.setContextMenuPolicy(Qt.ActionsContextMenu)
-        self.tabla.addActions([self.accion_cancelar, self.accion_quitar])
+        self.tabla.addActions([self.accion_reintentar, self.accion_cancelar, self.accion_quitar])
 
         self._actualizar_acciones()
 
@@ -282,12 +299,24 @@ class VentanaPrincipal(QMainWindow):
             return "lista"
         return None
 
+    def reintentar_seleccion(self) -> None:
+        for id_descarga in self._ids_seleccionados():
+            d = self.descargas[id_descarga]
+            if d.estado not in REINTENTABLES or id_descarga in self.hilos:
+                continue
+            d.mensaje = ""
+            self._cambiar_estado(id_descarga, "en_cola")
+            barra: QProgressBar = self.tabla.cellWidget(self._fila_de(id_descarga), COL_PROGRESO)
+            barra.setValue(0)
+            self.cola[id_descarga] = d
+        self._arrancar_siguientes()
+
     def cancelar_seleccion(self) -> None:
         for id_descarga in self._ids_seleccionados():
             if id_descarga in self.cola:
                 # Aún no había empezado: basta con sacarla de la cola.
                 del self.cola[id_descarga]
-                self._poner_estado(id_descarga, "Cancelada")
+                self._cambiar_estado(id_descarga, "cancelada")
                 continue
             hilo = self.hilos.get(id_descarga)
             if hilo is not None and not hilo.cancelando:
@@ -325,7 +354,7 @@ class VentanaPrincipal(QMainWindow):
     def abrir_carpeta(self) -> None:
         self.carpeta.mkdir(parents=True, exist_ok=True)
         # QDesktopServices pide al sistema que abra la URL con el programa por defecto:
-        # para una carpeta, el Explorador de archivos en Windows.
+        # para una carpeta, el Explorador de archivos de Windows.
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.carpeta)))
 
     def al_cambiar_simultaneas(self, valor: int) -> None:
@@ -392,25 +421,22 @@ class VentanaPrincipal(QMainWindow):
 
     def _encolar(self, nombre: str, url: str, carpeta: Path, formato: Formato) -> None:
         """Añade una fila "En cola" y, si hay hueco, la arranca enseguida."""
-        id_descarga = self.siguiente_id
-        self.siguiente_id += 1
-        self.agregar_fila(id_descarga, nombre, formato.nombre)
-        self.cola[id_descarga] = Pendiente(url, carpeta, formato)
+        d = Descarga(url=url, nombre=nombre, carpeta=str(carpeta), formato=formato.id)
+        id_descarga = self._agregar(d)
+        self.cola[id_descarga] = d
         self._arrancar_siguientes()
 
     def _arrancar_siguientes(self) -> None:
         """El corazón de la cola: mientras haya descargas esperando y huecos libres,
         saca la PRIMERA de la cola y la arranca. Se llama al encolar, al terminar un
-        hilo y al cambiar el límite."""
+        hilo, al reintentar y al cambiar el límite."""
         while self.cola and len(self.hilos) < self.selector_simultaneas.value():
             id_descarga = next(iter(self.cola))   # la primera clave = la más antigua
-            pendiente = self.cola.pop(id_descarga)
-            self._iniciar(id_descarga, pendiente)
+            self._iniciar(id_descarga, self.cola.pop(id_descarga))
         self._actualizar_acciones()
 
-    def _iniciar(self, id_descarga: int, pendiente: Pendiente) -> None:
-        pendiente.carpeta.mkdir(parents=True, exist_ok=True)
-        hilo = HiloDescarga(id_descarga, pendiente.url, pendiente.carpeta, pendiente.formato)
+    def _iniciar(self, id_descarga: int, d: Descarga) -> None:
+        hilo = HiloDescarga(id_descarga, d.url, Path(d.carpeta), buscar_formato(d.formato))
         # Conectamos las señales del hilo con métodos de la ventana. Como el hilo emite
         # desde otro hilo, Qt pone cada aviso "en cola" y lo ejecuta en el hilo principal.
         hilo.progreso.connect(self.al_progresar)
@@ -419,7 +445,7 @@ class VentanaPrincipal(QMainWindow):
         hilo.finished.connect(lambda: self.al_terminar_hilo(id_descarga))  # señal de QThread
         self.hilos[id_descarga] = hilo
         hilo.start()  # ¡start(), no run()! start() crea el hilo y él llama a run()
-        self._poner_estado(id_descarga, "Conectando…")
+        self._cambiar_estado(id_descarga, "activa")
 
     # ---- Slots: se ejecutan en el hilo principal, así que AQUÍ sí podemos tocar la tabla ----
 
@@ -436,8 +462,13 @@ class VentanaPrincipal(QMainWindow):
         if fila is None or hilo is None or hilo.cancelando:
             return  # no pisamos el "Cancelando…" con avisos que ya venían de camino
 
-        if p.titulo:
+        d = self.descargas[id_descarga]
+        if p.titulo and p.titulo != d.nombre:
+            d.nombre = p.titulo
             self.tabla.item(fila, COL_NOMBRE).setText(p.titulo)
+        if p.directo and not d.directo:
+            d.directo = True
+            self.tabla.item(fila, COL_FORMATO).setText(TEXTO_ARCHIVO)
 
         barra: QProgressBar = self.tabla.cellWidget(fila, COL_PROGRESO)
         if p.porcentaje is None:
@@ -455,26 +486,16 @@ class VentanaPrincipal(QMainWindow):
         self.tabla.item(fila, COL_ESTADO).setText(texto)
 
     def al_completar(self, id_descarga: int) -> None:
-        fila = self._fila_de(id_descarga)
-        if fila is None:
+        if self._fila_de(id_descarga) is None:
             return
-        barra: QProgressBar = self.tabla.cellWidget(fila, COL_PROGRESO)
-        barra.setRange(0, 100)
-        barra.setValue(100)
-        self.tabla.item(fila, COL_VELOCIDAD).setText("—")
-        self.tabla.item(fila, COL_ESTADO).setText("Completado")
+        self._cambiar_estado(id_descarga, "completada")
 
     def al_fallar(self, id_descarga: int, mensaje: str) -> None:
-        fila = self._fila_de(id_descarga)
-        if fila is None:
-            return
-        barra: QProgressBar = self.tabla.cellWidget(fila, COL_PROGRESO)
-        if barra.maximum() == 0:        # si estaba en modo "ocupada", la paramos
-            barra.setRange(0, 100)
-        self.tabla.item(fila, COL_VELOCIDAD).setText("—")
-        estado = self.tabla.item(fila, COL_ESTADO)
-        estado.setText("Cancelada" if mensaje == "Cancelada" else "Error")
-        estado.setToolTip(mensaje)      # el detalle aparece al pasar el ratón
+        if self._fila_de(id_descarga) is None or self.cerrando:
+            return  # al cerrar, closeEvent ya las ha marcado como "detenida"
+        cancelada = mensaje == "Cancelada"
+        self.descargas[id_descarga].mensaje = "" if cancelada else mensaje
+        self._cambiar_estado(id_descarga, "cancelada" if cancelada else "error")
 
     def al_terminar_hilo(self, id_descarga: int) -> None:
         hilo = self.hilos.pop(id_descarga)
@@ -488,25 +509,34 @@ class VentanaPrincipal(QMainWindow):
 
     def closeEvent(self, evento: QCloseEvent) -> None:
         """Qt llama a este método al cerrar la ventana. Si hay descargas en curso o en
-        cola, preguntamos; si el usuario acepta, las cancelamos y esperamos a que paren
-        (cerrar con hilos vivos haría que el programa se cerrara de golpe)."""
+        cola, preguntamos; si el usuario acepta, las detenemos (quedarán guardadas como
+        "Detenida" para seguir otro día) y esperamos a que paren los hilos."""
         if self.hilos or self.cola:
             respuesta = QMessageBox.question(
                 self,
                 "Descargas pendientes",
                 f"Hay {len(self.hilos)} descarga(s) en curso y {len(self.cola)} en cola.\n"
-                "¿Cancelarlas y salir?",
+                "Se detendrán y podrás seguir con «Reintentar» la próxima vez.\n\n¿Salir?",
             )
             if respuesta != QMessageBox.Yes:
                 evento.ignore()  # no se cierra
                 return
 
         self.cerrando = True
-        self.cola.clear()                # primero vaciamos la cola: que no arranque nada más
+        for id_descarga in [*self.cola, *self.hilos]:
+            if id_descarga not in self.quitar_al_terminar:
+                self.descargas[id_descarga].estado = "detenida"
+        self.cola.clear()                # que no arranque nada más
         for hilo in self.hilos.values():
             hilo.cancelar()
         for hilo in list(self.hilos.values()):
             hilo.wait()                  # bloquea hasta que el hilo termina
+
+        # Las que el usuario quiso quitar mientras corrían no deben volver al abrir.
+        for id_descarga in self.quitar_al_terminar:
+            self.descargas.pop(id_descarga, None)
+        self.temporizador_guardado.stop()
+        self._guardar_historial()        # ahora mismo, sin esperar al temporizador
 
         # Leer una lista o descargar una actualización no se puede cancelar a mitad de
         # una petición de red. Les damos 3 s; si siguen, los cortamos. No pasa nada:
@@ -515,26 +545,79 @@ class VentanaPrincipal(QMainWindow):
             _esperar_o_cortar(hilo)
         evento.accept()
 
+    # ---- Historial ----
+
+    def _cargar_historial(self) -> None:
+        self.tabla.setUpdatesEnabled(False)
+        try:
+            for d in historial.cargar():
+                self._agregar(d)
+        finally:
+            self.tabla.setUpdatesEnabled(True)
+        self.temporizador_guardado.stop()  # recién cargado: no hay nada nuevo que guardar
+        detenidas = sum(d.estado == "detenida" for d in self.descargas.values())
+        if detenidas:
+            self.statusBar().showMessage(
+                f"{detenidas} descarga(s) pendiente(s) de la última vez: "
+                "selecciónalas y pulsa «Reintentar» para seguir.", 10000)
+
+    def _guardar_historial(self) -> None:
+        try:
+            # El dict conserva el orden de inserción = el orden de la tabla.
+            historial.guardar(list(self.descargas.values()))
+        except OSError as error:
+            self.statusBar().showMessage(f"No se pudo guardar la lista: {error}", 8000)
+
     # ---- Utilidades ----
 
-    def agregar_fila(self, id_descarga: int, nombre: str, formato: str) -> None:
-        """Añade una descarga al final de la tabla."""
+    def _agregar(self, d: Descarga) -> int:
+        """Da un id a la descarga, la registra y añade su fila al final de la tabla."""
+        id_descarga = self.siguiente_id
+        self.siguiente_id += 1
+        self.descargas[id_descarga] = d
+
         fila = self.tabla.rowCount()
         self.tabla.insertRow(fila)
 
-        item_nombre = QTableWidgetItem(nombre)
+        item_nombre = QTableWidgetItem(d.nombre)
         item_nombre.setData(ROL_ID, id_descarga)  # el id viaja "escondido" en la celda
+        item_nombre.setToolTip(d.url)             # al pasar el ratón se ve el enlace
         self.tabla.setItem(fila, COL_NOMBRE, item_nombre)
         self.celdas[id_descarga] = item_nombre
-        self.tabla.setItem(fila, COL_FORMATO, QTableWidgetItem(formato))
+
+        texto_formato = TEXTO_ARCHIVO if d.directo else buscar_formato(d.formato).nombre
+        self.tabla.setItem(fila, COL_FORMATO, QTableWidgetItem(texto_formato))
 
         barra = QProgressBar()        # un widget de verdad dentro de una celda
         barra.setRange(0, 100)
-        barra.setValue(0)
+        barra.setValue(100 if d.estado == "completada" else 0)
         self.tabla.setCellWidget(fila, COL_PROGRESO, barra)
 
         self.tabla.setItem(fila, COL_VELOCIDAD, QTableWidgetItem("—"))
-        self.tabla.setItem(fila, COL_ESTADO, QTableWidgetItem("En cola"))
+        item_estado = QTableWidgetItem(ESTADOS[d.estado])
+        item_estado.setToolTip(d.mensaje)
+        self.tabla.setItem(fila, COL_ESTADO, item_estado)
+
+        self.temporizador_guardado.start()  # (re)inicia la cuenta de 1 s
+        return id_descarga
+
+    def _cambiar_estado(self, id_descarga: int, estado: str) -> None:
+        """Cambia el estado guardado Y lo que se ve en la fila, y programa el guardado."""
+        d = self.descargas[id_descarga]
+        d.estado = estado
+        fila = self._fila_de(id_descarga)
+        if fila is not None:
+            item = self.tabla.item(fila, COL_ESTADO)
+            item.setText(ESTADOS[estado])
+            item.setToolTip(d.mensaje)    # el detalle del error al pasar el ratón
+            self.tabla.item(fila, COL_VELOCIDAD).setText("—")
+            barra: QProgressBar = self.tabla.cellWidget(fila, COL_PROGRESO)
+            if barra.maximum() == 0:      # si estaba en modo "ocupada", la paramos
+                barra.setRange(0, 100)
+            if estado == "completada":
+                barra.setValue(100)
+        self.temporizador_guardado.start()
+        self._actualizar_acciones()
 
     def _fila_de(self, id_descarga: int) -> int | None:
         """¿En qué fila está ahora la descarga `id_descarga`? None si ya se quitó.
@@ -548,16 +631,19 @@ class VentanaPrincipal(QMainWindow):
 
     def _quitar_fila(self, id_descarga: int) -> None:
         fila = self._fila_de(id_descarga)
-        # Primero la sacamos del dict: removeRow() destruye la celda, y guardar una
+        # Primero la sacamos de los dicts: removeRow() destruye la celda, y guardar una
         # referencia a un objeto de Qt ya destruido provoca errores al usarla.
         del self.celdas[id_descarga]
+        del self.descargas[id_descarga]
         self.tabla.removeRow(fila)
+        self.temporizador_guardado.start()
 
     def _ids_seleccionados(self) -> list[int]:
         filas = self.tabla.selectionModel().selectedRows()  # una entrada por fila
         return [self.tabla.item(i.row(), COL_NOMBRE).data(ROL_ID) for i in filas]
 
     def _poner_estado(self, id_descarga: int, texto: str) -> None:
+        """Texto temporal ("Cancelando…") que no cambia el estado guardado."""
         fila = self._fila_de(id_descarga)
         if fila is not None:
             self.tabla.item(fila, COL_ESTADO).setText(texto)
@@ -572,6 +658,9 @@ class VentanaPrincipal(QMainWindow):
         ids = self._ids_seleccionados()
         cancelables = [i for i in ids
                        if i in self.cola or (i in self.hilos and not self.hilos[i].cancelando)]
+        reintentables = [i for i in ids
+                         if self.descargas[i].estado in REINTENTABLES and i not in self.hilos]
+        self.accion_reintentar.setEnabled(bool(reintentables))
         self.accion_cancelar.setEnabled(bool(cancelables))
         self.accion_quitar.setEnabled(bool(ids))
 
