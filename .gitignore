@@ -222,3 +222,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Descargador ---
+# FFmpeg, Deno y ruedas que descarga empaquetar/construir.ps1 (no se suben a git)
+empaquetar/dependencias/
+# Arriba se ignoran todos los *.spec; el nuestro sí debe subirse ("!" = excepción)
+!empaquetar/descargador.spec

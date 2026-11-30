@@ -26,14 +26,27 @@ Pega un enlace y el programa decide cómo bajarlo:
 - **Nombres correctos**: usa el nombre que propone el servidor (`descargar.php?id=7` → `Guía año 2026.pdf`) y nunca sobrescribe un archivo: si ya existe, añade ` (1)`.
 - **yt-dlp se actualiza solo**: al abrir, busca una versión nueva en PyPI y la usa a partir del siguiente arranque.
 
-## Requisitos
+## Descargar el programa (sin instalar nada)
+
+1. Entra en la pestaña **Releases** del repositorio y descarga `Descargador-windows.zip`.
+2. Descomprímelo donde quieras (por ejemplo en `C:\Programas\Descargador`).
+3. Abre `Descargador.exe`.
+
+El `.zip` ya incluye Python, FFmpeg y Deno: no hace falta instalar nada más.
+
+> La primera vez, Windows SmartScreen puede avisar de que el programa "no es reconocido",
+> porque no está firmado digitalmente. Pulsa **Más información → Ejecutar de todas formas**.
+
+## Usarlo desde el código fuente
+
+### Requisitos
 
 - **Windows 10/11**
 - **Python 3.12** o superior
 - **[FFmpeg](https://ffmpeg.org/download.html)** en el PATH (para unir vídeo y audio y para convertir a MP3)
 - **[Deno](https://deno.com/)** en el PATH (yt-dlp lo necesita para YouTube)
 
-## Instalación
+### Instalación
 
 ```powershell
 git clone https://github.com/ArslanMe/MyDownload.git
@@ -43,18 +56,38 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-## Uso
+### Uso
 
 ```powershell
 python main.py
 ```
 
+### Construir el .exe
+
+```powershell
+.\empaquetar\construir.ps1
+```
+
+El script descarga FFmpeg y Deno (solo la primera vez), construye `dist\Descargador\Descargador.exe` con PyInstaller, lo **prueba** (`Descargador.exe --autoprueba`, que comprueba yt-dlp, FFmpeg, Deno y hace una descarga real) y crea `dist\Descargador-windows.zip`.
+
+También se construye solo en GitHub (**Actions → Construir .exe**) en cada pull request. Para publicar una versión en **Releases**, sube una etiqueta:
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+**Cómo sigue actualizándose yt-dlp dentro del .exe:** yt-dlp no va "congelado" dentro del ejecutable, sino como un archivo `.whl` junto a él. Al arrancar, el programa usa el más nuevo entre ese y el que haya descargado el actualizador.
+
 ## Estructura del código
 
 ```
 main.py                        Punto de entrada: activa el yt-dlp más nuevo y abre la ventana
+empaquetar/                    Construcción del .exe (construir.ps1, descargador.spec, icono)
 descargador/
 ├── config.py                  Carpetas por defecto (descargas y datos del programa)
+├── entorno.py                 Al arrancar el .exe: FFmpeg/Deno en el PATH y registro de errores
+├── autoprueba.py              Comprobación sin ventana (--autoprueba)
 ├── historial.py               Guarda/carga la lista de descargas (JSON)
 ├── motor/                     Lógica de descarga, SIN interfaz (se puede usar desde un script)
 │   ├── descarga.py            Decide el motor (yt-dlp o HTTP) y define las calidades
@@ -79,7 +112,8 @@ descargador/
 | Preferencias (calidad, carpeta, descargas a la vez, vigilar portapapeles) | Registro de Windows: `HKEY_CURRENT_USER\Software\Descargador` |
 | Lista de descargas | `%LOCALAPPDATA%\Descargador\descargas.json` |
 | Versiones nuevas de yt-dlp | `%LOCALAPPDATA%\Descargador\yt-dlp\` |
+| Registro de avisos y errores (solo el .exe) | `%LOCALAPPDATA%\Descargador\registro.txt` |
 
-## Próximos pasos
+## Licencias
 
-- **Ejecutable `.exe`** con PyInstaller, para usarlo sin abrir la terminal.
+El `.exe` incluye [FFmpeg](https://ffmpeg.org/) (licencia GPL), [Deno](https://deno.com/) (MIT), [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) y [PySide6/Qt](https://www.qt.io/qt-for-python) (LGPL). Si repartes el programa, respeta sus licencias.
