@@ -1,0 +1,27 @@
+# Ejecuta las pruebas automáticas (carpeta tests/) en un Windows de GitHub.
+#
+# Cuándo: en cada pull request y en cada cambio que llegue a main.
+# Las pruebas usan un servidor local con fallos provocados (tests/servidor_pruebas.py):
+# no necesitan internet ni tocan webs reales.
+name: Pruebas
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  pytest:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Ejecutar las pruebas
+        run: python -m pytest -v

@@ -33,6 +33,7 @@ class Progreso:
     porcentaje: float | None    # 0-100, o None si no se sabe el tamaño total
     velocidad: float | None     # bytes por segundo, o None si aún no se conoce
     directo: bool = False       # True = archivo normal (no vídeo): la calidad no aplica
+    conexiones: int = 0         # conexiones recibiendo datos a la vez (archivos normales)
 
 
 # Tipo del callback: recibe un Progreso y no devuelve nada.
@@ -87,8 +88,12 @@ def buscar_formato(id_formato: str) -> Formato:
 
 
 def descargar(url: str, carpeta: Path, formato: Formato,
-              al_progresar: CallbackProgreso | None = None) -> None:
+              al_progresar: CallbackProgreso | None = None,
+              conexiones: int = archivo.CONEXIONES_POR_DEFECTO) -> None:
     """Descarga `url` en `carpeta`. Punto de entrada único: decide el motor y lo usa.
+
+    `conexiones`: cuántas conexiones a la vez usar con archivos normales, si el servidor
+    lo permite (los vídeos los gestiona yt-dlp a su manera).
 
     OJO: BLOQUEA hasta que la descarga termina (y puede conectarse a internet para
     decidir). Desde una interfaz gráfica hay que llamarla en otro hilo.
@@ -99,11 +104,12 @@ def descargar(url: str, carpeta: Path, formato: Formato,
         # No es una web de vídeo conocida: nos conectamos y miramos QUÉ nos devuelve.
         respuesta = archivo.abrir(url)
         if not archivo.es_pagina_web(respuesta):
-            # Es un archivo: lo bajamos nosotros. Reutilizamos la conexión ya abierta.
-            archivo.guardar(
-                respuesta, carpeta,
-                lambda nombre, pct, vel: avisar(
-                    Progreso("descargando", nombre, "", pct, vel, directo=True)))
+            # Es un archivo: lo bajamos nosotros, con varias conexiones si se puede.
+            def traducir(nombre, hecho, total, velocidad, activas):
+                porcentaje = hecho * 100 / total if total else None
+                avisar(Progreso("descargando", nombre, "", porcentaje, velocidad,
+                                directo=True, conexiones=activas))
+            archivo.descargar(url, respuesta, carpeta, traducir, conexiones)
             return
         respuesta.close()  # es una página: cerramos y dejamos que yt-dlp la analice
 

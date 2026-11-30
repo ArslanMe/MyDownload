@@ -47,6 +47,7 @@ from descargador.motor.descarga import (
     buscar_formato,
     formatear_velocidad,
 )
+from descargador.motor import archivo
 from descargador.motor.listas import Lista, carpeta_para_lista, tipo_enlace
 from descargador.ui.capturador import PanelCapturador
 from descargador.ui.hilo_actualizacion import HiloActualizacion
@@ -63,6 +64,7 @@ COL_NOMBRE, COL_FORMATO, COL_PROGRESO, COL_VELOCIDAD, COL_ESTADO = range(len(COL
 AJUSTE_FORMATO = "descarga/formato"
 AJUSTE_CARPETA = "descarga/carpeta"
 AJUSTE_SIMULTANEAS = "descarga/simultaneas"
+AJUSTE_CONEXIONES = "descarga/conexiones"
 SIMULTANEAS_POR_DEFECTO = 3
 
 # Cada celda de Qt puede guardar datos "invisibles" además del texto, en distintos
@@ -150,6 +152,17 @@ class VentanaPrincipal(QMainWindow):
         self.selector_simultaneas.setToolTip(
             "Máximo de descargas a la vez. Las demás esperan en la cola.")
 
+        # Conexiones POR descarga (archivos normales): cada una baja un trozo distinto.
+        self.selector_conexiones = QSpinBox()
+        self.selector_conexiones.setRange(1, 16)
+        self.selector_conexiones.setValue(
+            self.ajustes.value(AJUSTE_CONEXIONES, archivo.CONEXIONES_POR_DEFECTO, type=int))
+        self.selector_conexiones.setToolTip(
+            "Conexiones por descarga. Más conexiones = más rápido en servidores que limitan\n"
+            "la velocidad de cada una. Se aplica a las descargas que empiecen a partir de ahora.")
+        self.selector_conexiones.valueChanged.connect(
+            lambda valor: self.ajustes.setValue(AJUSTE_CONEXIONES, valor))
+
         self.tabla = QTableWidget(0, len(COLUMNAS))  # 0 filas al principio
         self.tabla.setHorizontalHeaderLabels(COLUMNAS)
         self.tabla.setSelectionBehavior(QAbstractItemView.SelectRows)       # filas enteras
@@ -231,7 +244,8 @@ class VentanaPrincipal(QMainWindow):
 
         self.accion_reintentar = QAction(icono(QStyle.SP_BrowserReload), "Reintentar", self)
         self.accion_reintentar.setToolTip(
-            "Volver a poner en cola las descargas con error, canceladas o detenidas")
+            "Volver a poner en cola las descargas con error, canceladas o detenidas.\n"
+            "Si el servidor lo permite, siguen por donde iban en vez de empezar de cero.")
         self.accion_reintentar.triggered.connect(self.reintentar_seleccion)
 
         self.accion_cancelar = QAction(icono(QStyle.SP_BrowserStop), "Cancelar", self)
@@ -267,6 +281,8 @@ class VentanaPrincipal(QMainWindow):
         # Una barra de herramientas también admite widgets normales, no solo acciones.
         barra.addWidget(QLabel(" A la vez: "))
         barra.addWidget(self.selector_simultaneas)
+        barra.addWidget(QLabel("  Conexiones: "))
+        barra.addWidget(self.selector_conexiones)
 
         # Menú del botón derecho en la tabla: con ActionsContextMenu, Qt construye el
         # menú solo, a partir de las acciones que le añadimos al widget.
@@ -485,7 +501,8 @@ class VentanaPrincipal(QMainWindow):
         self._actualizar_acciones()
 
     def _iniciar(self, id_descarga: int, d: Descarga) -> None:
-        hilo = HiloDescarga(id_descarga, d.url, Path(d.carpeta), buscar_formato(d.formato))
+        hilo = HiloDescarga(id_descarga, d.url, Path(d.carpeta), buscar_formato(d.formato),
+                            self.selector_conexiones.value())
         # Conectamos las señales del hilo con métodos de la ventana. Como el hilo emite
         # desde otro hilo, Qt pone cada aviso "en cola" y lo ejecuta en el hilo principal.
         hilo.progreso.connect(self.al_progresar)
@@ -530,6 +547,8 @@ class VentanaPrincipal(QMainWindow):
 
         if p.estado == "descargando":
             texto = f"Descargando {p.parte}".strip()
+            if p.conexiones > 1:
+                texto += f" · {p.conexiones} conex."   # cuántas reciben datos ahora mismo
         else:
             texto = "Procesando…"   # p. ej. FFmpeg uniendo vídeo y audio
         self.tabla.item(fila, COL_ESTADO).setText(texto)
@@ -583,7 +602,9 @@ class VentanaPrincipal(QMainWindow):
 
         # Las que el usuario quiso quitar mientras corrían no deben volver al abrir.
         for id_descarga in self.quitar_al_terminar:
-            self.descargas.pop(id_descarga, None)
+            d = self.descargas.pop(id_descarga, None)
+            if d is not None:
+                archivo.descartar_parcial(d.url, Path(d.carpeta))
         self.temporizador_guardado.stop()
         self._guardar_historial()        # ahora mismo, sin esperar al temporizador
 
@@ -684,8 +705,11 @@ class VentanaPrincipal(QMainWindow):
         # Primero la sacamos de los dicts: removeRow() destruye la celda, y guardar una
         # referencia a un objeto de Qt ya destruido provoca errores al usarla.
         del self.celdas[id_descarga]
-        del self.descargas[id_descarga]
+        d = self.descargas.pop(id_descarga)
         self.tabla.removeRow(fila)
+        if d.estado != "completada":
+            # Lo bajado a medias (el .part y su estado) ya no se va a reanudar: fuera.
+            archivo.descartar_parcial(d.url, Path(d.carpeta))
         self.temporizador_guardado.start()
 
     def _ids_seleccionados(self) -> list[int]:

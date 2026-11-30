@@ -1,0 +1,134 @@
+"""Servidor HTTP de pruebas que admite trozos (Range) y provoca fallos a voluntad.
+
+Rutas:  /archivo/<bytes>?opciones
+    kbps=N            velocidad máxima POR CONEXIÓN (como muchos servidores reales)
+    max_conexiones=N  a partir de N conexiones a la vez responde 503 ("ocupado")
+    sin_rangos=1      ignora Range y no anuncia "Accept-Ranges" (servidor antiguo)
+    cortes=P          en cada bloque enviado, probabilidad P de cortar la conexión
+    version=K         contenido y ETag distintos para cada K (simula un archivo que cambia)
+
+El contenido es "aleatorio" pero repetible (misma ruta y versión -> mismos bytes), así
+las pruebas pueden comparar el archivo descargado con el original.
+"""
+import hashlib
+import random
+import re
+import threading
+import time
+from functools import cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+BLOQUE = 16 * 1024
+
+
+@cache
+def contenido(tamano: int, version: int) -> bytes:
+    return random.Random(f"{tamano}-{version}").randbytes(tamano)
+
+
+def huella(datos: bytes) -> str:
+    return hashlib.sha256(datos).hexdigest()
+
+
+class ServidorPruebas(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), _Manejador)   # puerto 0 = uno libre cualquiera
+        self.candado = threading.Lock()
+        self.bytes_enviados = 0
+        self.conexiones = 0
+        self.max_simultaneas = 0
+        self.rechazadas = 0
+        self.peticiones_con_rango = 0
+
+    @property
+    def base(self) -> str:
+        return f"http://127.0.0.1:{self.server_address[1]}"
+
+    def arrancar(self) -> "ServidorPruebas":
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+        return self
+
+    def reiniciar_contadores(self) -> None:
+        with self.candado:
+            self.bytes_enviados = self.max_simultaneas = self.rechazadas = 0
+            self.peticiones_con_rango = 0
+
+
+class _Manejador(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass  # silencio: no ensuciar la salida de las pruebas
+
+    def do_GET(self):
+        servidor: ServidorPruebas = self.server
+        partes = urlparse(self.path)
+        m = re.fullmatch(r"/archivo/(\d+)", partes.path)
+        if not m:
+            self.send_error(404)
+            return
+        opciones = {k: v[0] for k, v in parse_qs(partes.query).items()}
+        tamano = int(m.group(1))
+        version = int(opciones.get("version", 1))
+        datos = contenido(tamano, version)
+        etag = f'"v{version}-{huella(datos)[:12]}"'
+        sin_rangos = opciones.get("sin_rangos") == "1"
+
+        with servidor.candado:
+            limite = int(opciones.get("max_conexiones", 0))
+            if limite and servidor.conexiones >= limite:
+                servidor.rechazadas += 1
+                ocupado = True
+            else:
+                ocupado = False
+                servidor.conexiones += 1
+                servidor.max_simultaneas = max(servidor.max_simultaneas, servidor.conexiones)
+        if ocupado:
+            self.send_error(503, "Demasiadas conexiones")
+            return
+
+        try:
+            inicio, fin, estado = 0, tamano - 1, 200
+            rango = self.headers.get("Range")
+            if_range = self.headers.get("If-Range")
+            if rango and not sin_rangos and (if_range is None or if_range == etag):
+                r = re.fullmatch(r"bytes=(\d+)-(\d*)", rango)
+                inicio = int(r.group(1))
+                fin = min(int(r.group(2)), tamano - 1) if r.group(2) else tamano - 1
+                estado = 206
+                with servidor.candado:
+                    servidor.peticiones_con_rango += 1
+
+            self.send_response(estado)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(fin - inicio + 1))
+            self.send_header("Content-Disposition", f'attachment; filename="prueba-{tamano}.bin"')
+            if not sin_rangos:
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("ETag", etag)
+            if estado == 206:
+                self.send_header("Content-Range", f"bytes {inicio}-{fin}/{tamano}")
+            self.end_headers()
+
+            kbps = float(opciones.get("kbps", 0))
+            cortes = float(opciones.get("cortes", 0))
+            posicion = inicio
+            while posicion <= fin:
+                trozo = datos[posicion:min(posicion + BLOQUE, fin + 1)]
+                if cortes and posicion > inicio and random.random() < cortes:
+                    return  # cortamos sin terminar: el cliente verá la conexión rota
+                self.wfile.write(trozo)
+                posicion += len(trozo)
+                with servidor.candado:
+                    servidor.bytes_enviados += len(trozo)
+                if kbps:
+                    time.sleep(len(trozo) / (kbps * 1024))
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # el cliente colgó (p. ej. porque otra conexión le "robó" el trozo)
+        finally:
+            self.close_connection = True
+            with servidor.candado:
+                servidor.conexiones -= 1
