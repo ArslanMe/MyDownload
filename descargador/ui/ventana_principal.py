@@ -181,6 +181,10 @@ class VentanaPrincipal(QMainWindow):
         self.pestanas.addTab(self.capturador, "Capturador de enlaces")
         self.setCentralWidget(self.pestanas)
         self.capturador.anadir_a_descargas.connect(self.al_anadir_desde_capturador)
+        self.capturador.aviso.connect(self.al_avisar_capturador)
+        # Al entrar en una pestaña, quitamos el contador de novedades de su título.
+        self.pestanas.currentChanged.connect(self._al_cambiar_pestana)
+        self.novedades_capturador = 0
 
         self.statusBar().showMessage("Listo")
 
@@ -388,6 +392,19 @@ class VentanaPrincipal(QMainWindow):
             self.tabla.setUpdatesEnabled(True)
         self.pestanas.setCurrentIndex(0)  # mostramos la pestaña Descargas
         self.statusBar().showMessage(f"{len(seleccion)} enlace(s) añadido(s) a la cola", 5000)
+
+    def al_avisar_capturador(self, mensaje: str) -> None:
+        self.statusBar().showMessage(mensaje, 5000)
+        # Si el usuario no está mirando el capturador, se lo indicamos en la pestaña.
+        if self.pestanas.currentWidget() is not self.capturador and "portapapeles" in mensaje:
+            self.novedades_capturador += 1
+            indice = self.pestanas.indexOf(self.capturador)
+            self.pestanas.setTabText(indice, f"Capturador de enlaces ({self.novedades_capturador})")
+
+    def _al_cambiar_pestana(self, indice: int) -> None:
+        if self.pestanas.widget(indice) is self.capturador:
+            self.novedades_capturador = 0
+            self.pestanas.setTabText(indice, "Capturador de enlaces")
 
     # ---- Listas de reproducción ----
 
