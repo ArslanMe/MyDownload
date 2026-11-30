@@ -1,40 +1,59 @@
 """Pestaña "Capturador de enlaces", al estilo de JDownloader.
 
-Pegas un enlace -> se analiza -> aparece un PAQUETE con todo lo descargable que
-contiene -> marcas lo que quieres -> "Añadir marcados a descargas".
+Pegas (o copias) enlaces -> se analizan -> aparece un PAQUETE con todo lo descargable
+que contienen -> marcas lo que quieres -> "Añadir marcados a descargas".
 
-Usamos un QTreeWidget (árbol) en vez de una tabla porque hay dos niveles:
-    ☑ Mi página de descargas         (paquete)
-        ☑ programa.exe               (enlace)
-        ☐ roto.rar
+    ┌────────────────────────────────────────────┬──────────────────┐
+    │ ☑ Mi página de descargas      (paquete)    │ Vistas        Nº │
+    │     ☑ programa.exe            (enlace)     │ ☑ Ejecutable   1 │
+    │     ☐ roto.rar                             │ ☑ 127.0.0.1    2 │
+    └────────────────────────────────────────────┴──────────────────┘
+       árbol de paquetes (QTreeWidget)            panel Vistas (vistas.py)
+
+Lo que el panel Vistas oculta NO se añade a descargas: solo lo visible y marcado.
 """
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor
+from collections import Counter
+
+from PySide6.QtCore import QSettings, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QBrush, QColor, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSplitter,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from descargador.motor.capturador import Captura, Enlace, formatear_tamano
+from descargador.motor.capturador import (
+    Captura,
+    Enlace,
+    estado_de,
+    extraer_enlaces,
+    formatear_tamano,
+    parece_descargable,
+)
 from descargador.ui.hilo_capturador import HiloCapturador
+from descargador.ui.vistas import PanelVistas
 
 COLUMNAS = ["Nombre", "Tipo", "Tamaño", "Servidor", "Disponibilidad"]
 COL_NOMBRE, COL_TIPO, COL_TAMANO, COL_SERVIDOR, COL_DISPONIBLE = range(len(COLUMNAS))
 ROL_ENLACE = Qt.UserRole   # en cada fila de enlace guardamos su objeto Enlace
 
 VERDE, ROJO = QColor("#2e7d32"), QColor("#c62828")
+AJUSTE_PORTAPAPELES = "capturador/vigilar_portapapeles"
 
 
 class PanelCapturador(QWidget):
-    # Señal hacia la ventana principal: lista de (Enlace, subcarpeta o "").
-    anadir_a_descargas = Signal(object)
+    # Señales hacia la ventana principal.
+    anadir_a_descargas = Signal(object)   # lista de (Enlace, subcarpeta o "")
+    aviso = Signal(str)                   # un mensaje para la barra de estado
 
     def __init__(self) -> None:
         super().__init__()
@@ -42,12 +61,24 @@ class PanelCapturador(QWidget):
         # Captura, así el "índice" que manda el hilo es la posición en esta lista).
         self.paquetes: dict[HiloCapturador, tuple[QTreeWidgetItem, list[QTreeWidgetItem]]] = {}
         self.hilos: set[HiloCapturador] = set()
+        # Enlaces ya capturados del portapapeles (Windows a veces avisa dos veces de
+        # la misma copia, y no queremos dos paquetes iguales).
+        self.vistos_portapapeles: set[str] = set()
+        # Texto que copiamos NOSOTROS ("Copiar enlaces"): no hay que capturarlo.
+        self.texto_propio = ""
+        self.ajustes = QSettings()
 
         self.campo_url = QLineEdit()
         self.campo_url.setPlaceholderText(
-            "Pega el enlace de una página, un archivo, un vídeo o una lista y pulsa Analizar")
+            "Pega uno o varios enlaces (página, archivo, vídeo o lista) y pulsa Analizar")
         self.campo_url.setClearButtonEnabled(True)
         self.boton_analizar = QPushButton("Analizar")
+        self.casilla_portapapeles = QCheckBox("Vigilar portapapeles")
+        self.casilla_portapapeles.setToolTip(
+            "Captura automáticamente los enlaces de vídeos y archivos que copies "
+            "(Ctrl+C) en el navegador o en cualquier programa")
+        self.casilla_portapapeles.setChecked(
+            self.ajustes.value(AJUSTE_PORTAPAPELES, True, type=bool))
 
         self.arbol = QTreeWidget()
         self.arbol.setHeaderLabels(COLUMNAS)
@@ -58,6 +89,16 @@ class PanelCapturador(QWidget):
         for col in (COL_TIPO, COL_TAMANO, COL_SERVIDOR, COL_DISPONIBLE):
             cabecera.setSectionResizeMode(col, QHeaderView.ResizeToContents)
 
+        self.vistas = PanelVistas()
+
+        # QSplitter: dos zonas separadas por una barra que el usuario puede arrastrar.
+        divisor = QSplitter(Qt.Horizontal)
+        divisor.addWidget(self.arbol)
+        divisor.addWidget(self.vistas)
+        divisor.setStretchFactor(0, 3)   # al agrandar la ventana, el árbol crece 3 veces
+        divisor.setStretchFactor(1, 1)   # más que el panel Vistas
+        divisor.setSizes([700, 250])
+
         self.resumen = QLabel()
         self.boton_limpiar = QPushButton("Vaciar capturador")
         self.boton_anadir = QPushButton("Añadir marcados a descargas")
@@ -66,6 +107,7 @@ class PanelCapturador(QWidget):
         fila_superior = QHBoxLayout()
         fila_superior.addWidget(self.campo_url)
         fila_superior.addWidget(self.boton_analizar)
+        fila_superior.addWidget(self.casilla_portapapeles)
         fila_inferior = QHBoxLayout()
         fila_inferior.addWidget(self.resumen)
         fila_inferior.addStretch()      # un "muelle" que empuja los botones a la derecha
@@ -74,31 +116,86 @@ class PanelCapturador(QWidget):
 
         disposicion = QVBoxLayout(self)  # pasar "self" = este layout es el del panel
         disposicion.addLayout(fila_superior)
-        disposicion.addWidget(self.arbol)
+        disposicion.addWidget(divisor)
         disposicion.addLayout(fila_inferior)
+
+        self._crear_menu()
+
+        # Refresco "con retardo" (debounce), igual que el guardado del historial: si
+        # llegan 50 comprobaciones seguidas, recalculamos conteos y filtros una sola vez.
+        self.temporizador_refresco = QTimer(self)
+        self.temporizador_refresco.setSingleShot(True)
+        self.temporizador_refresco.setInterval(150)
+        self.temporizador_refresco.timeout.connect(self._refrescar)
 
         self.boton_analizar.clicked.connect(self.analizar)
         self.campo_url.returnPressed.connect(self.analizar)
         self.boton_limpiar.clicked.connect(self.vaciar)
         self.boton_anadir.clicked.connect(self.anadir_marcados)
+        self.casilla_portapapeles.toggled.connect(
+            lambda activo: self.ajustes.setValue(AJUSTE_PORTAPAPELES, activo))
         # itemChanged salta cuando cambia cualquier cosa de una fila, incluida su casilla.
         self.arbol.itemChanged.connect(self._actualizar_resumen)
-        self._actualizar_resumen()
+        self.vistas.filtros_cambiados.connect(self._aplicar_filtros)
+        # El portapapeles del sistema avisa con dataChanged cada vez que copias algo,
+        # en cualquier programa, mientras el Descargador esté abierto.
+        QApplication.clipboard().dataChanged.connect(self._al_cambiar_portapapeles)
+        self._refrescar()
+
+    def _crear_menu(self) -> None:
+        """Menú del botón derecho sobre el árbol (mismo sistema que en Descargas)."""
+        marcar = QAction("Marcar selección", self)
+        marcar.triggered.connect(lambda: self._marcar_seleccion(Qt.Checked))
+        desmarcar = QAction("Desmarcar selección", self)
+        desmarcar.triggered.connect(lambda: self._marcar_seleccion(Qt.Unchecked))
+        copiar = QAction("Copiar enlaces", self)
+        copiar.setShortcut(QKeySequence.Copy)            # Ctrl+C
+        copiar.setShortcutContext(Qt.WidgetShortcut)     # solo con el foco en el árbol
+        copiar.triggered.connect(self._copiar_seleccion)
+        quitar = QAction("Quitar del capturador", self)
+        quitar.setShortcut(QKeySequence.Delete)          # Supr
+        quitar.setShortcutContext(Qt.WidgetShortcut)
+        quitar.triggered.connect(self._quitar_seleccion)
+
+        self.arbol.setContextMenuPolicy(Qt.ActionsContextMenu)
+        separador = QAction(self)
+        separador.setSeparator(True)
+        self.arbol.addActions([marcar, desmarcar, separador, copiar, quitar])
 
     # ---- Analizar ----
 
     def analizar(self) -> None:
-        url = self.campo_url.text().strip()
-        if not url:
+        texto = self.campo_url.text().strip()
+        if not texto:
             return
         self.campo_url.clear()
+        # Si se pegó un texto con varios enlaces, los sacamos todos; si no, usamos el
+        # texto tal cual (p. ej. "web.com/archivo.zip" sin "https://" también vale).
+        urls = extraer_enlaces(texto) or [texto]
+        self._analizar_urls(urls)
 
-        # Mientras se analiza, un paquete provisional con el enlace, para que se vea
-        # que algo está pasando.
-        provisional = QTreeWidgetItem([url, "", "", "", "Analizando…"])
+    def _al_cambiar_portapapeles(self) -> None:
+        if not self.casilla_portapapeles.isChecked():
+            return
+        texto = QApplication.clipboard().text()
+        if not texto or texto == self.texto_propio:
+            return
+        nuevos = [u for u in extraer_enlaces(texto)
+                  if parece_descargable(u) and u not in self.vistos_portapapeles]
+        if not nuevos:
+            return
+        self.vistos_portapapeles.update(nuevos)
+        self._analizar_urls(nuevos)
+        self.aviso.emit(f"Capturado del portapapeles: {len(nuevos)} enlace(s)")
+
+    def _analizar_urls(self, urls: list[str]) -> None:
+        # Mientras se analiza, un paquete provisional, para que se vea que algo pasa.
+        titulo = urls[0] if len(urls) == 1 else f"{len(urls)} enlaces"
+        provisional = QTreeWidgetItem([titulo, "", "", "", "Analizando…"])
+        provisional.setToolTip(COL_NOMBRE, "\n".join(urls))
         self.arbol.addTopLevelItem(provisional)
 
-        hilo = HiloCapturador(url)
+        hilo = HiloCapturador(urls)
         # "h=hilo" fija el valor DENTRO de la lambda. Sin eso, todas las lambdas creadas
         # en bucle verían el último "hilo" (las lambdas leen la variable al ejecutarse).
         hilo.capturado.connect(lambda c, h=hilo: self._al_capturar(h, c, provisional))
@@ -111,7 +208,7 @@ class PanelCapturador(QWidget):
     def _al_capturar(self, hilo: HiloCapturador, captura: Captura, provisional: QTreeWidgetItem) -> None:
         indice = self.arbol.indexOfTopLevelItem(provisional)
         if indice < 0:
-            return  # el usuario vació el capturador mientras se analizaba
+            return  # el usuario vació o quitó el paquete mientras se analizaba
         self.arbol.takeTopLevelItem(indice)
 
         if not captura.enlaces:
@@ -143,7 +240,7 @@ class PanelCapturador(QWidget):
 
         self.paquetes[hilo] = (paquete, filas)
         self._pintar_paquete(paquete)
-        self._actualizar_resumen()
+        self.temporizador_refresco.start()
 
     def _al_comprobar(self, hilo: HiloCapturador, indice: int, enlace: Enlace) -> None:
         if hilo not in self.paquetes:
@@ -151,16 +248,16 @@ class PanelCapturador(QWidget):
         paquete, filas = self.paquetes[hilo]
         fila = filas[indice]
         if fila.parent() is None:
-            return  # esta fila ya se añadió a descargas
+            return  # esta fila ya se quitó o se añadió a descargas
         # Cada setText() dispararía itemChanged -> _actualizar_resumen(), que recorre todo
-        # el árbol. Bloqueamos esos avisos mientras pintamos y actualizamos una sola vez.
+        # el árbol. Bloqueamos esos avisos mientras pintamos y refrescamos una sola vez.
         self.arbol.blockSignals(True)
         self._pintar(fila, enlace)
         if enlace.disponible is False:
             fila.setCheckState(COL_NOMBRE, Qt.Unchecked)  # no tiene sentido descargarlo
         self._pintar_paquete(paquete)
         self.arbol.blockSignals(False)
-        self._actualizar_resumen()
+        self.temporizador_refresco.start()
 
     def _al_fallar(self, provisional: QTreeWidgetItem, mensaje: str) -> None:
         if self.arbol.indexOfTopLevelItem(provisional) < 0:
@@ -174,31 +271,22 @@ class PanelCapturador(QWidget):
         self.hilos.discard(hilo)
         hilo.deleteLater()
 
-    # ---- Añadir y vaciar ----
+    # ---- Añadir, quitar y vaciar ----
 
     def anadir_marcados(self) -> None:
         seleccion = []
-        for i in reversed(range(self.arbol.topLevelItemCount())):  # al revés: vamos quitando
-            paquete = self.arbol.topLevelItem(i)
-            captura: Captura | None = paquete.data(COL_NOMBRE, Qt.UserRole)
-            if captura is None:
-                continue  # paquete provisional o con error
+        for paquete in self._paquetes_con_captura():
+            captura: Captura = paquete.data(COL_NOMBRE, Qt.UserRole)
             subcarpeta = captura.titulo if captura.es_lista else ""
-            marcados = [paquete.child(j) for j in range(paquete.childCount())
-                        if paquete.child(j).checkState(COL_NOMBRE) == Qt.Checked]
-            # insert(0, ...) para conservar el orden de la pantalla aunque recorramos al revés.
-            seleccion[0:0] = [(f.data(COL_NOMBRE, ROL_ENLACE), subcarpeta) for f in marcados]
-            # Como en JDownloader: lo añadido sale del capturador.
-            for fila in marcados:
-                paquete.removeChild(fila)
-            if paquete.childCount() == 0:
-                self._quitar_paquete(paquete)
-            else:
-                self._pintar_paquete(paquete)
+            # Solo lo VISIBLE y marcado: lo que ocultan las Vistas no se descarga.
+            marcados = [f for f in _hijos(paquete)
+                        if not f.isHidden() and f.checkState(COL_NOMBRE) == Qt.Checked]
+            seleccion += [(f.data(COL_NOMBRE, ROL_ENLACE), subcarpeta) for f in marcados]
+            self._quitar_filas(paquete, marcados)  # como en JDownloader: lo añadido sale
 
         if seleccion:
             self.anadir_a_descargas.emit(seleccion)
-        self._actualizar_resumen()
+        self._refrescar()
 
     def vaciar(self) -> None:
         self.detener_todo()
@@ -209,11 +297,29 @@ class PanelCapturador(QWidget):
         # ya nadie las usa.
         while self.arbol.topLevelItemCount():
             self.arbol.takeTopLevelItem(0)
-        self._actualizar_resumen()
+        self._refrescar()
 
     def detener_todo(self) -> None:
         for hilo in self.hilos:
             hilo.detener()
+
+    def _quitar_seleccion(self) -> None:
+        for item in self.arbol.selectedItems():
+            padre = item.parent()
+            if padre is None:
+                if self.arbol.indexOfTopLevelItem(item) >= 0:
+                    self._quitar_paquete(item)        # un paquete entero
+            elif self.arbol.indexOfTopLevelItem(padre) >= 0:
+                self._quitar_filas(padre, [item])     # un enlace suelto
+        self._refrescar()
+
+    def _quitar_filas(self, paquete: QTreeWidgetItem, filas: list[QTreeWidgetItem]) -> None:
+        for fila in filas:
+            paquete.removeChild(fila)
+        if paquete.childCount() == 0:
+            self._quitar_paquete(paquete)
+        else:
+            self._pintar_paquete(paquete)
 
     def _quitar_paquete(self, paquete: QTreeWidgetItem) -> None:
         for hilo, (p, _) in list(self.paquetes.items()):
@@ -221,6 +327,71 @@ class PanelCapturador(QWidget):
                 hilo.detener()
                 del self.paquetes[hilo]
         self.arbol.takeTopLevelItem(self.arbol.indexOfTopLevelItem(paquete))  # ver vaciar()
+
+    def _marcar_seleccion(self, estado: Qt.CheckState) -> None:
+        for item in self.arbol.selectedItems():
+            # Marcar un paquete marca sus hijos (gracias a ItemIsAutoTristate).
+            if item.flags() & Qt.ItemIsUserCheckable:
+                item.setCheckState(COL_NOMBRE, estado)
+
+    def _copiar_seleccion(self) -> None:
+        urls = []
+        for item in self.arbol.selectedItems():
+            filas = [item] if item.parent() else _hijos(item)
+            for fila in filas:
+                enlace = fila.data(COL_NOMBRE, ROL_ENLACE)
+                if enlace and enlace.url not in urls:
+                    urls.append(enlace.url)
+        if urls:
+            # Recordamos el texto para que la vigilancia del portapapeles no lo capture.
+            self.texto_propio = "\n".join(urls)
+            QApplication.clipboard().setText(self.texto_propio)
+            self.aviso.emit(f"{len(urls)} enlace(s) copiado(s)")
+
+    # ---- Vistas, filtros y resumen ----
+
+    def _refrescar(self) -> None:
+        """Recalcula los conteos del panel Vistas, reaplica los filtros y el resumen."""
+        conteos = {"tipo": Counter(), "servidor": Counter(), "estado": Counter()}
+        for paquete in self._paquetes_con_captura():
+            for fila in _hijos(paquete):
+                # Counter suma 1 a cada clave: Counter({"Ejecutable": 12, "Imagen": 3})
+                for clave, valor in _valores(fila.data(COL_NOMBRE, ROL_ENLACE)).items():
+                    conteos[clave][valor] += 1
+        self.vistas.actualizar(conteos)
+        self._aplicar_filtros()
+
+    def _aplicar_filtros(self) -> None:
+        for paquete in self._paquetes_con_captura():
+            visibles = 0
+            for fila in _hijos(paquete):
+                oculto = self.vistas.esta_oculto(_valores(fila.data(COL_NOMBRE, ROL_ENLACE)))
+                fila.setHidden(oculto)
+                visibles += not oculto
+            paquete.setHidden(visibles == 0)  # paquete sin nada visible: fuera de la vista
+        self._actualizar_resumen()
+
+    def _actualizar_resumen(self) -> None:
+        marcados, tamano, ocultos = 0, 0, 0
+        for paquete in self._paquetes_con_captura():
+            for fila in _hijos(paquete):
+                if fila.isHidden():
+                    ocultos += 1
+                elif fila.checkState(COL_NOMBRE) == Qt.Checked:
+                    marcados += 1
+                    tamano += fila.data(COL_NOMBRE, ROL_ENLACE).tamano or 0
+        texto = f"{marcados} marcado(s)"
+        if tamano:
+            texto += f" · {formatear_tamano(tamano)}"
+        if ocultos:
+            texto += f"  ({ocultos} oculto(s) por las Vistas)"
+        self.resumen.setText(texto)
+        self.boton_anadir.setEnabled(marcados > 0)
+
+    def _paquetes_con_captura(self) -> list[QTreeWidgetItem]:
+        """Los paquetes de verdad (no los provisionales "Analizando…" ni los de error)."""
+        items = [self.arbol.topLevelItem(i) for i in range(self.arbol.topLevelItemCount())]
+        return [p for p in items if p.data(COL_NOMBRE, Qt.UserRole) is not None]
 
     # ---- Pintar filas ----
 
@@ -242,7 +413,7 @@ class PanelCapturador(QWidget):
         fila.setToolTip(COL_DISPONIBLE, enlace.detalle)
 
     def _pintar_paquete(self, paquete: QTreeWidgetItem) -> None:
-        enlaces = [paquete.child(j).data(COL_NOMBRE, ROL_ENLACE) for j in range(paquete.childCount())]
+        enlaces = [f.data(COL_NOMBRE, ROL_ENLACE) for f in _hijos(paquete)]
         total = sum(e.tamano or 0 for e in enlaces)
         en_linea = sum(e.disponible is True for e in enlaces)
         fuera = sum(e.disponible is False for e in enlaces)
@@ -254,17 +425,11 @@ class PanelCapturador(QWidget):
             partes.append(f"{fuera} fuera")
         paquete.setText(COL_DISPONIBLE, ", ".join(partes))
 
-    def _actualizar_resumen(self) -> None:
-        marcados, tamano = 0, 0
-        for i in range(self.arbol.topLevelItemCount()):
-            paquete = self.arbol.topLevelItem(i)
-            for j in range(paquete.childCount()):
-                fila = paquete.child(j)
-                if fila.checkState(COL_NOMBRE) == Qt.Checked:
-                    marcados += 1
-                    tamano += (fila.data(COL_NOMBRE, ROL_ENLACE).tamano or 0)
-        texto = f"{marcados} marcado(s)"
-        if tamano:
-            texto += f" · {formatear_tamano(tamano)}"
-        self.resumen.setText(texto)
-        self.boton_anadir.setEnabled(marcados > 0)
+
+def _hijos(paquete: QTreeWidgetItem) -> list[QTreeWidgetItem]:
+    return [paquete.child(j) for j in range(paquete.childCount())]
+
+
+def _valores(enlace: Enlace) -> dict[str, str]:
+    """Los valores de un enlace para cada grupo del panel Vistas."""
+    return {"tipo": enlace.tipo, "servidor": enlace.servidor, "estado": estado_de(enlace)}

@@ -9,6 +9,7 @@ Dos fases:
   2. comprobar(enlace): pregunta al servidor el tamaño y si el archivo sigue en línea,
      SIN descargarlo (petición HEAD). La interfaz lo hace con muchos a la vez.
 """
+import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
@@ -184,6 +185,65 @@ def _enlace_archivo(url: str) -> Enlace:
 def _servidor(url: str) -> str:
     host = urlparse(url).hostname or ""
     return host.removeprefix("www.")
+
+
+def capturar_varios(urls: list[str]) -> Captura:
+    """Varios enlaces de golpe (p. ej. un texto copiado con 10 enlaces): los analiza uno
+    a uno y junta todo en UN paquete. Si uno falla, aparece como "Fuera de línea" con
+    su error, en vez de estropear los demás."""
+    enlaces, vistos = [], set()
+    for url in urls:
+        try:
+            encontrados = capturar(url).enlaces
+        except Exception as error:  # noqa: BLE001 - lo mostramos en su fila
+            mensaje = str(error).replace("ERROR: ", "").strip() or type(error).__name__
+            encontrados = [Enlace(url, url, TIPO_OTRO, _servidor(url), disponible=False,
+                                  detalle=mensaje.splitlines()[0])]
+        for enlace in encontrados:
+            clave = (id_de_video(enlace.url) if enlace.es_video_web else None) or enlace.url
+            if clave not in vistos:
+                vistos.add(clave)
+                enlaces.append(enlace)
+    return Captura(f"{len(urls)} enlaces", enlaces)
+
+
+# Un enlace dentro de un texto: empieza por http(s):// y sigue hasta un espacio,
+# comillas o < >. [^...] significa "cualquier carácter EXCEPTO estos".
+_PATRON_URL = re.compile(r"""https?://[^\s<>"'`]+""")
+
+
+def extraer_enlaces(texto: str) -> list[str]:
+    """Saca todos los enlaces de un texto, sin repetir y en orden.
+
+    Quita la puntuación que suele quedar pegada al final cuando el enlace va dentro
+    de una frase: "mira https://web.com/app.exe." -> "https://web.com/app.exe".
+    """
+    enlaces = []
+    for url in _PATRON_URL.findall(texto):
+        url = url.rstrip(".,;:!?)]}")
+        if url not in enlaces:
+            enlaces.append(url)
+    return enlaces
+
+
+def parece_descargable(url: str) -> bool:
+    """¿Merece la pena capturar este enlace AUTOMÁTICAMENTE (desde el portapapeles)?
+
+    Sí: vídeos y listas de webs que yt-dlp conoce, y enlaces a archivos de tipo
+    conocido. No: cualquier otra página (una noticia, un buscador...). Si no, cada
+    enlace que copiaras para otra cosa acabaría en el capturador. Solo mira el texto
+    del enlace: no se conecta a nada.
+    """
+    if tipo_enlace(url) != "video" or es_sitio_de_video(url):
+        return True
+    return _enlace_archivo(url).tipo != TIPO_OTRO
+
+
+def estado_de(enlace: Enlace) -> str:
+    """Texto de disponibilidad para agrupar en el panel Vistas."""
+    if enlace.disponible is None:
+        return "Sin comprobar"
+    return "En línea" if enlace.disponible else "Fuera de línea"
 
 
 # --------------------------------------------------------------------------

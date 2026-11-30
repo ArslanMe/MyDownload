@@ -14,6 +14,10 @@ Pega un enlace y el programa decide cómo bajarlo:
 ## Funciones
 
 - **Capturador de enlaces** (pestaña propia, como en JDownloader): pega el enlace de una página y verás todos los archivos y vídeos que contiene, agrupados en un paquete con su **tipo, tamaño, servidor y disponibilidad** (se comprueban 8 a la vez, sin descargarlos). Marca lo que quieras y pulsa *Añadir marcados a descargas*.
+  - **Panel "Vistas"**: casillas con contador por tipo de archivo, servidor y disponibilidad. Lo que desmarcas se oculta y no se añade a descargas.
+  - **Vigilar portapapeles**: al copiar (Ctrl+C) un enlace de vídeo o de archivo en el navegador, aparece solo en el capturador. Las páginas normales no se capturan solas, para no llenarlo de ruido.
+  - Puedes pegar **varios enlaces a la vez** (un texto con muchos enlaces): se agrupan en un paquete.
+  - Botón derecho: marcar, desmarcar, copiar enlaces (Ctrl+C) y quitar (Supr).
 - **Calidad**: mejor calidad, 1080p, 720p, 480p, 360p o solo audio (MP3).
 - **Cola de descargas**: eliges cuántas descargas van a la vez (1–10); las demás esperan "En cola".
 - **Cancelar, quitar y reintentar**: con la barra de herramientas o el botón derecho del ratón. Las descargas canceladas no dejan archivos a medias.
@@ -61,6 +65,7 @@ descargador/
 └── ui/                        Interfaz PySide6
     ├── ventana_principal.py   Ventana, pestañas, tabla de descargas, cola y acciones
     ├── capturador.py          Pestaña "Capturador de enlaces"
+    ├── vistas.py              Panel "Vistas" (filtros por tipo, servidor y disponibilidad)
     ├── hilo_capturador.py     Analiza y comprueba enlaces en segundo plano (en paralelo)
     ├── hilo_descarga.py       Cada descarga corre en su propio hilo
     ├── hilo_analisis.py       Lee listas en segundo plano
@@ -71,11 +76,10 @@ descargador/
 
 | Qué | Dónde |
 |---|---|
-| Preferencias (calidad, carpeta, descargas a la vez) | Registro de Windows: `HKEY_CURRENT_USER\Software\Descargador` |
+| Preferencias (calidad, carpeta, descargas a la vez, vigilar portapapeles) | Registro de Windows: `HKEY_CURRENT_USER\Software\Descargador` |
 | Lista de descargas | `%LOCALAPPDATA%\Descargador\descargas.json` |
 | Versiones nuevas de yt-dlp | `%LOCALAPPDATA%\Descargador\yt-dlp\` |
 
 ## Próximos pasos
 
-- **Capturador, paso 2**: panel "Vistas" para filtrar por tipo de archivo y por servidor, y captura automática de los enlaces copiados al portapapeles.
 - **Ejecutable `.exe`** con PyInstaller, para usarlo sin abrir la terminal.
