@@ -1,0 +1,73 @@
+"""Guarda y recupera la lista de descargas entre sesiones (sin Qt).
+
+Se guarda como JSON, un formato de texto que cualquiera puede abrir con el Bloc de
+notas: C:\\Users\\<tu usuario>\\AppData\\Local\\Descargador\\descargas.json
+
+¿Por qué no QSettings, como las preferencias? QSettings es para unos pocos valores
+sueltos (la calidad, la carpeta...). Una lista de cientos de descargas, cada una con
+varios campos, encaja mejor en un archivo propio.
+"""
+import json
+import os
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from descargador.config import CARPETA_DATOS
+
+ARCHIVO = CARPETA_DATOS / "descargas.json"
+
+# Estados posibles de una descarga y el texto que ve el usuario.
+ESTADOS = {
+    "en_cola": "En cola",
+    "activa": "Conectando…",
+    "completada": "Completado",
+    "error": "Error",
+    "cancelada": "Cancelada",
+    "detenida": "Detenida",       # estaba pendiente cuando se cerró el programa
+}
+# Las que se pueden volver a lanzar con "Reintentar".
+REINTENTABLES = {"error", "cancelada", "detenida"}
+
+
+@dataclass
+class Descarga:
+    """Todo lo que sabemos de una descarga. Es lo que se guarda en el JSON."""
+    url: str
+    nombre: str
+    carpeta: str        # texto y no Path: JSON solo entiende textos, números, listas...
+    formato: str        # el id del Formato ("720p", "mp3"...)
+    estado: str = "en_cola"
+    mensaje: str = ""   # detalle del error, si lo hubo
+    directo: bool = False
+
+
+def cargar() -> list[Descarga]:
+    try:
+        datos = json.loads(ARCHIVO.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []  # no existe todavía o está dañado: empezamos con la lista vacía
+
+    descargas = []
+    for elemento in datos:
+        try:
+            # **elemento "desempaqueta" el diccionario: Descarga(url=..., nombre=..., ...)
+            d = Descarga(**elemento)
+        except TypeError:
+            continue  # un elemento con campos raros: lo saltamos en vez de fallar
+        if d.estado in ("en_cola", "activa"):
+            # Lo que estaba pendiente al cerrar NO arranca solo al abrir: queda
+            # "Detenida" y el usuario decide cuándo seguir con "Reintentar".
+            d.estado = "detenida"
+        descargas.append(d)
+    return descargas
+
+
+def guardar(descargas: list[Descarga]) -> None:
+    ARCHIVO.parent.mkdir(parents=True, exist_ok=True)
+    # asdict() convierte cada Descarga en un diccionario, que json sabe escribir.
+    texto = json.dumps([asdict(d) for d in descargas], ensure_ascii=False, indent=1)
+    # Escribimos en un temporal y lo renombramos: si el programa se cierra a mitad de
+    # escribir, el archivo bueno anterior sigue intacto (mismo truco que actualizador.py).
+    temporal = ARCHIVO.with_suffix(".tmp")
+    temporal.write_text(texto, encoding="utf-8")
+    os.replace(temporal, ARCHIVO)

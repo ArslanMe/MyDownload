@@ -2,7 +2,7 @@
 
 ¿POR QUÉ ASÍ Y NO CON "pip install -U yt-dlp"?
 pip solo funciona si el programa corre con un Python instalado. Cuando lo empaquetemos
-como .exe (o en Android) no habrá pip. En cambio, este método vale para todos los casos:
+como .exe no habrá pip. En cambio, este método vale para los dos casos:
 
   1. Un archivo .whl (el formato en que PyPI distribuye paquetes) es simplemente un ZIP.
   2. Python puede IMPORTAR módulos directamente desde un ZIP si ponemos su ruta en sys.path

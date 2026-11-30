@@ -1,14 +1,23 @@
-"""Motor de descarga: envuelve yt-dlp.
+"""Motor de descarga: decide CÓMO bajar cada enlace y lo baja.
 
-REGLA DE ORO: este archivo NO importa nada de Qt/PySide6.
-Así el mismo motor servirá para Windows (PySide6) y, más adelante, para Android.
+  - Webs de vídeo que yt-dlp conoce (YouTube, Vimeo, TikTok, X...)  -> yt-dlp
+  - Enlaces directos a archivos (.exe, .pdf, .zip, imágenes...)      -> archivo.py
+  - Otras páginas web: yt-dlp intenta encontrar un vídeo incrustado.
+
+REGLA DE ORO: el motor NO importa nada de Qt/PySide6. Separar "qué se hace" (motor)
+de "cómo se ve" (interfaz) hace el código más fácil de entender y de probar: el
+motor se puede usar y probar desde un script, sin abrir ninguna ventana.
 La interfaz se entera del progreso a través de una función "callback" que le pasamos.
 """
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Callable
 
 from yt_dlp import YoutubeDL
+from yt_dlp.extractor import gen_extractor_classes
+
+from descargador.motor import archivo
 
 
 @dataclass
@@ -21,8 +30,9 @@ class Progreso:
     estado: str                 # "descargando" o "procesando"
     titulo: str
     parte: str                  # "vídeo", "audio" o "" (cuando viene todo junto)
-    porcentaje: float | None    # 0-100, o None si yt-dlp no sabe el tamaño total
+    porcentaje: float | None    # 0-100, o None si no se sabe el tamaño total
     velocidad: float | None     # bytes por segundo, o None si aún no se conoce
+    directo: bool = False       # True = archivo normal (no vídeo): la calidad no aplica
 
 
 # Tipo del callback: recibe un Progreso y no devuelve nada.
@@ -78,15 +88,55 @@ def buscar_formato(id_formato: str) -> Formato:
 
 def descargar(url: str, carpeta: Path, formato: Formato,
               al_progresar: CallbackProgreso | None = None) -> None:
-    """Descarga `url` en `carpeta` con la calidad indicada por `formato`.
+    """Descarga `url` en `carpeta`. Punto de entrada único: decide el motor y lo usa.
+
+    OJO: BLOQUEA hasta que la descarga termina (y puede conectarse a internet para
+    decidir). Desde una interfaz gráfica hay que llamarla en otro hilo.
+    """
+    avisar = al_progresar or (lambda p: None)  # si no nos pasan callback, uno que no hace nada
+
+    if not es_sitio_de_video(url):
+        # No es una web de vídeo conocida: nos conectamos y miramos QUÉ nos devuelve.
+        respuesta = archivo.abrir(url)
+        if not archivo.es_pagina_web(respuesta):
+            # Es un archivo: lo bajamos nosotros. Reutilizamos la conexión ya abierta.
+            archivo.guardar(
+                respuesta, carpeta,
+                lambda nombre, pct, vel: avisar(
+                    Progreso("descargando", nombre, "", pct, vel, directo=True)))
+            return
+        respuesta.close()  # es una página: cerramos y dejamos que yt-dlp la analice
+
+    try:
+        _descargar_con_yt_dlp(url, carpeta, formato, avisar)
+    except Exception as error:
+        if "Unsupported URL" in str(error):
+            # Mensaje de yt-dlp poco claro para el usuario: lo traducimos.
+            raise ValueError("Es una página web sin vídeo ni archivo descargable") from error
+        raise
+
+
+@cache  # el resultado se calcula una vez y se recuerda en las siguientes llamadas
+def _extractores_de_sitios() -> list:
+    """yt-dlp trae ~1800 "extractores", uno por web (YouTube, Vimeo, TikTok...).
+    Quitamos el "Generic", que acepta CUALQUIER enlace y no nos sirve para decidir."""
+    return [e for e in gen_extractor_classes() if e.ie_key() != "Generic"]
+
+
+def es_sitio_de_video(url: str) -> bool:
+    """¿Conoce yt-dlp esta web? Solo mira el texto del enlace (no se conecta), así
+    que es instantáneo: cada extractor comprueba si el enlace encaja con su patrón."""
+    return any(e.suitable(url) for e in _extractores_de_sitios())
+
+
+def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
+                          al_progresar: CallbackProgreso) -> None:
+    """Descarga con yt-dlp, con la calidad indicada por `formato`.
 
     Es la misma lógica que prueba_motor.py, pero convertida en función:
     - ya no usa input() ni print(): quien la llame decide qué hacer con el progreso.
     - Si algo falla (o el callback lanza una excepción para cancelar), borramos los
       archivos a medias y dejamos subir la excepción: quien llama decide qué mostrar.
-
-    OJO: esta función BLOQUEA hasta que la descarga termina. Desde una interfaz
-    gráfica hay que llamarla en otro hilo.
     """
     # Archivos que ESTA descarga ha ido escribiendo. Solo apuntamos los que aparecen con
     # estado "downloading": si un vídeo ya estaba descargado de antes, yt-dlp solo manda
@@ -99,7 +149,7 @@ def descargar(url: str, carpeta: Path, formato: Formato,
                 if d.get(clave):
                     archivos_temporales.add(Path(d[clave]))
         progreso = _traducir(d)
-        if progreso is not None and al_progresar is not None:
+        if progreso is not None:
             al_progresar(progreso)
 
     opciones = {
@@ -175,7 +225,8 @@ def _traducir(d: dict) -> Progreso | None:
 
 
 def formatear_velocidad(bytes_por_segundo: float | None) -> str:
-    """1536000 -> '1.5 MB/s'. Función pura: sirve igual para PySide6 que para Android."""
+    """1536000 -> '1.5 MB/s'. Función "pura": mismo dato de entrada, mismo resultado,
+    sin tocar nada más. Son las más fáciles de entender y de probar."""
     if not bytes_por_segundo:
         return "—"
     valor = float(bytes_por_segundo)
