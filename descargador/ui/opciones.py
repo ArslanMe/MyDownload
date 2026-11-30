@@ -1,4 +1,4 @@
-"""Diálogo "Opciones": reintentos automáticos y limitador de velocidad.
+"""Diálogo "Opciones": reintentos, limitador de velocidad, apariencia y bandeja.
 
 Un QDialog es una ventana secundaria. exec() la muestra y ESPERA a que el usuario pulse
 Aceptar o Cancelar; devuelve QDialog.Accepted o QDialog.Rejected. Este diálogo no
@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -18,6 +19,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from descargador.ui.tema import TEMAS
+
 
 @dataclass
 class ValoresOpciones:
@@ -25,6 +28,9 @@ class ValoresOpciones:
     espera: int              # segundos antes de cada reintento
     limitar: bool            # limitador de velocidad activado
     limite_kb: int           # KB/s para TODAS las descargas juntas
+    tema: str                # "automatico", "claro" u "oscuro"
+    bandeja: bool            # al cerrar la ventana, seguir en la bandeja
+    avisar: bool             # notificación al terminar (o fallar) cada descarga
 
 
 class DialogoOpciones(QDialog):
@@ -76,6 +82,22 @@ class DialogoOpciones(QDialog):
         nota.setWordWrap(True)
         formulario.addRow(nota)
 
+        # --- Apariencia y bandeja ---
+        self.tema = QComboBox()
+        for clave, texto in TEMAS.items():
+            self.tema.addItem(texto, clave)
+        self.tema.setCurrentIndex(list(TEMAS).index(valores.tema))
+        self.bandeja = QCheckBox("Al cerrar la ventana, seguir en la bandeja (junto al reloj)")
+        self.bandeja.setChecked(valores.bandeja)
+        self.avisar = QCheckBox("Avisar cuando termine o falle cada descarga")
+        self.avisar.setChecked(valores.avisar)
+
+        grupo_aspecto = QGroupBox("Apariencia y bandeja")
+        formulario = QFormLayout(grupo_aspecto)
+        formulario.addRow("Tema:", self.tema)
+        formulario.addRow(self.bandeja)
+        formulario.addRow(self.avisar)
+
         # Botones estándar Aceptar/Cancelar (con los textos del idioma del sistema).
         botones = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         botones.accepted.connect(self.accept)   # accept() cierra devolviendo Accepted
@@ -84,9 +106,12 @@ class DialogoOpciones(QDialog):
         disposicion = QVBoxLayout(self)
         disposicion.addWidget(grupo_reintentos)
         disposicion.addWidget(grupo_limite)
+        disposicion.addWidget(grupo_aspecto)
         disposicion.addWidget(botones)
         self.setMinimumWidth(460)
 
     def valores(self) -> ValoresOpciones:
         return ValoresOpciones(self.reintentos.value(), self.espera.value(),
-                               self.limitar.isChecked(), self.limite.value())
+                               self.limitar.isChecked(), self.limite.value(),
+                               self.tema.currentData(), self.bandeja.isChecked(),
+                               self.avisar.isChecked())

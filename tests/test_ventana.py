@@ -127,3 +127,92 @@ def test_boton_del_limitador(ventana):
     ventana.accion_limitar.setChecked(False)
     assert LIMITADOR.velocidad == 0
     assert ventana.etiqueta_limite.text() == ""
+
+
+# --------------------------------------------------------------------------------------
+# Categorías, bandeja y tema
+# --------------------------------------------------------------------------------------
+
+from descargador import categorias                  # noqa: E402
+from descargador.historial import Descarga           # noqa: E402
+from descargador.ui import tema                      # noqa: E402
+from PySide6.QtWidgets import QSystemTrayIcon        # noqa: E402
+
+
+def elegir_categoria(v, clave):
+    for i in range(v.lista_categorias.count()):
+        if v.lista_categorias.item(i).data(0x0100) == clave:   # 0x0100 = Qt.UserRole
+            v.lista_categorias.setCurrentRow(i)
+            return
+    raise AssertionError(clave)
+
+
+def texto_categoria(v, clave):
+    for i in range(v.lista_categorias.count()):
+        if v.lista_categorias.item(i).data(0x0100) == clave:
+            return v.lista_categorias.item(i).text()
+
+
+def test_categorias_cuentan_y_filtran(ventana):
+    for nombre, estado in [("a.exe", "completada"), ("b.msi", "error"), ("c.pdf", "completada"),
+                           ("d.zip", "detenida")]:
+        ventana._agregar(Descarga(url=f"https://web.com/{nombre}", nombre=nombre, carpeta=".",
+                                  formato="720p", estado=estado, directo=True))
+    ventana._refrescar_categorias()
+    assert texto_categoria(ventana, categorias.TODAS) == "Todas las descargas (4)"
+    assert texto_categoria(ventana, categorias.TERMINADAS) == "Terminadas (2)"
+    assert texto_categoria(ventana, "Programas") == "Programas (2)"
+    assert texto_categoria(ventana, "Vídeo") == "Vídeo"            # sin "(0)"
+
+    def visibles():
+        return [ventana.tabla.item(f, 0).text() for f in range(ventana.tabla.rowCount())
+                if not ventana.tabla.isRowHidden(f)]
+    elegir_categoria(ventana, "Programas")
+    assert visibles() == ["a.exe", "b.msi"]
+    elegir_categoria(ventana, categorias.SIN_TERMINAR)
+    assert visibles() == ["b.msi", "d.zip"]
+    # Una descarga nueva respeta el filtro elegido desde el primer momento.
+    ventana._agregar(Descarga(url="https://web.com/e.jpg", nombre="e.jpg", carpeta=".",
+                              formato="720p", estado="completada", directo=True))
+    assert "e.jpg" not in visibles()
+    elegir_categoria(ventana, categorias.TODAS)
+    assert len(visibles()) == 5
+
+
+@pytest.fixture
+def con_bandeja(monkeypatch):
+    """Simula que Windows tiene bandeja (en las pruebas sin pantalla no la hay)."""
+    monkeypatch.setattr(QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: True))
+
+
+def test_cerrar_esconde_en_la_bandeja_y_salir_cierra(con_bandeja, ventana):
+    assert ventana.bandeja is not None
+    avisos = []
+    ventana.bandeja.avisar = lambda titulo, texto: avisos.append(titulo)
+    ventana.show()
+    ventana.close()
+    assert not ventana.isVisible() and not ventana.cerrando        # solo escondida
+    assert avisos == ["El Descargador sigue abierto"]               # se explica una vez
+    ventana.mostrar()
+    assert ventana.isVisible()
+    ventana.salir()
+    assert ventana.cerrando                                         # ahora sí ha salido
+
+
+def test_avisos_se_agrupan(con_bandeja, ventana):
+    avisos = []
+    ventana.bandeja.avisar = lambda titulo, texto: avisos.append((titulo, texto))
+    ventana.hide()                       # el usuario no mira la ventana
+    for nombre in ("uno.zip", "dos.zip", "tres.zip"):
+        ventana._avisar("completadas", nombre)
+    esperar(lambda: avisos, segundos=5)
+    QApplication.processEvents()
+    assert avisos == [("3 descargas completadas", "uno.zip\ndos.zip\ntres.zip")]
+
+
+def test_tema_oscuro_y_claro(ventana):
+    ventana.gestor_tema.elegir(tema.OSCURO)
+    assert tema.es_oscuro()
+    assert QApplication.style().name().lower() == "fusion"
+    ventana.gestor_tema.elegir(tema.CLARO)
+    assert not tema.es_oscuro()
