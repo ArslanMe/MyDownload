@@ -105,6 +105,9 @@ def descargar(url: str, carpeta: Path, formato: Formato,
     opciones = {
         "outtmpl": str(carpeta / "%(title)s.%(ext)s"),
         "format": formato.selector,
+        # Si el enlace es "watch?v=...&list=...", bajar SOLO ese vídeo. Las listas las
+        # trocea antes la interfaz (ver listas.py) en una descarga por vídeo.
+        "noplaylist": True,
         "progress_hooks": [hook],
         "quiet": True,        # que yt-dlp no escriba en la consola...
         "noprogress": True,   # ...ni su propia barra de progreso: ya tenemos la nuestra
