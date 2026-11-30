@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QStyle,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -47,6 +48,7 @@ from descargador.motor.descarga import (
     formatear_velocidad,
 )
 from descargador.motor.listas import Lista, carpeta_para_lista, tipo_enlace
+from descargador.ui.capturador import PanelCapturador
 from descargador.ui.hilo_actualizacion import HiloActualizacion
 from descargador.ui.hilo_analisis import HiloAnalisis
 from descargador.ui.hilo_descarga import HiloDescarga
@@ -168,9 +170,17 @@ class VentanaPrincipal(QMainWindow):
         disposicion.addLayout(fila_superior)
         disposicion.addWidget(self.tabla)
 
-        central = QWidget()
-        central.setLayout(disposicion)
-        self.setCentralWidget(central)
+        pagina_descargas = QWidget()
+        pagina_descargas.setLayout(disposicion)
+
+        # Pestañas, como en JDownloader: "Descargas" y "Capturador de enlaces".
+        # Cada pestaña es un widget cualquiera; QTabWidget solo se encarga de alternarlas.
+        self.capturador = PanelCapturador()
+        self.pestanas = QTabWidget()
+        self.pestanas.addTab(pagina_descargas, "Descargas")
+        self.pestanas.addTab(self.capturador, "Capturador de enlaces")
+        self.setCentralWidget(self.pestanas)
+        self.capturador.anadir_a_descargas.connect(self.al_anadir_desde_capturador)
 
         self.statusBar().showMessage("Listo")
 
@@ -364,6 +374,21 @@ class VentanaPrincipal(QMainWindow):
         # que las activas bajen del nuevo límite.)
         self._arrancar_siguientes()
 
+    def al_anadir_desde_capturador(self, seleccion: list) -> None:
+        """Llega del capturador: lista de (Enlace, subcarpeta). Los vídeos usan la
+        calidad elegida ahora mismo en el desplegable de la pestaña Descargas."""
+        formato = self.selector_formato.currentData()
+        self.tabla.setUpdatesEnabled(False)
+        try:
+            for enlace, subcarpeta in seleccion:
+                carpeta = carpeta_para_lista(self.carpeta, subcarpeta) if subcarpeta else self.carpeta
+                self._encolar(enlace.nombre, enlace.url, carpeta, formato,
+                              directo=not enlace.es_video_web)
+        finally:
+            self.tabla.setUpdatesEnabled(True)
+        self.pestanas.setCurrentIndex(0)  # mostramos la pestaña Descargas
+        self.statusBar().showMessage(f"{len(seleccion)} enlace(s) añadido(s) a la cola", 5000)
+
     # ---- Listas de reproducción ----
 
     def _leer_lista(self, url: str, carpeta: Path, formato: Formato) -> None:
@@ -419,9 +444,11 @@ class VentanaPrincipal(QMainWindow):
 
     # ---- La cola ----
 
-    def _encolar(self, nombre: str, url: str, carpeta: Path, formato: Formato) -> None:
+    def _encolar(self, nombre: str, url: str, carpeta: Path, formato: Formato,
+                 directo: bool = False) -> None:
         """Añade una fila "En cola" y, si hay hueco, la arranca enseguida."""
-        d = Descarga(url=url, nombre=nombre, carpeta=str(carpeta), formato=formato.id)
+        d = Descarga(url=url, nombre=nombre, carpeta=str(carpeta), formato=formato.id,
+                     directo=directo)
         id_descarga = self._agregar(d)
         self.cola[id_descarga] = d
         self._arrancar_siguientes()
@@ -541,7 +568,8 @@ class VentanaPrincipal(QMainWindow):
         # Leer una lista o descargar una actualización no se puede cancelar a mitad de
         # una petición de red. Les damos 3 s; si siguen, los cortamos. No pasa nada:
         # no han escrito nada que se vaya a usar (ver actualizador.py).
-        for hilo in [self.hilo_actualizacion, *self.hilos_analisis]:
+        self.capturador.detener_todo()
+        for hilo in [self.hilo_actualizacion, *self.hilos_analisis, *self.capturador.hilos]:
             _esperar_o_cortar(hilo)
         evento.accept()
 

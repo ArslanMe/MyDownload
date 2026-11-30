@@ -23,13 +23,17 @@ TAMANO_BLOQUE = 256 * 1024  # leemos de 256 KB en 256 KB
 AVISAR_CADA = 0.3           # segundos entre avisos de progreso (no saturar la interfaz)
 
 
-def abrir(url: str):
+def abrir(url: str, metodo: str = "GET", tiempo_espera: float = TIEMPO_ESPERA):
     """Se conecta y devuelve la respuesta SIN leer el contenido todavía.
 
     Así podemos mirar las cabeceras (qué tipo de contenido es, cuánto pesa, cómo se
     llama) y decidir qué hacer antes de bajar un solo byte del archivo.
+
+    metodo="HEAD" pide SOLO las cabeceras: el servidor no envía el archivo. Es lo que
+    usa el capturador para saber el tamaño de 50 archivos sin descargarlos.
     """
-    return urlopen(Request(url, headers=CABECERAS), timeout=TIEMPO_ESPERA)
+    peticion = Request(url, headers=CABECERAS, method=metodo)
+    return urlopen(peticion, timeout=tiempo_espera)
 
 
 def es_pagina_web(respuesta) -> bool:
@@ -45,7 +49,7 @@ def guardar(respuesta, carpeta: Path, al_progresar: Callable[[str, float | None,
     excepción (así cancelamos), se borra el ".part" y la excepción sigue su camino.
     """
     carpeta.mkdir(parents=True, exist_ok=True)
-    destino = _sin_repetir(carpeta / _nombre_de_archivo(respuesta))
+    destino = _sin_repetir(carpeta / nombre_de_archivo(respuesta))
     temporal = destino.with_name(destino.name + ".part")
 
     # Content-Length = tamaño en bytes. Puede faltar (p. ej. archivos generados al vuelo).
@@ -80,7 +84,7 @@ def guardar(respuesta, carpeta: Path, al_progresar: Callable[[str, float | None,
     return destino
 
 
-def _nombre_de_archivo(respuesta) -> str:
+def nombre_de_archivo(respuesta) -> str:
     """Decide el nombre del archivo, de mejor a peor fuente:
 
     1. Content-Disposition: el servidor nos dice el nombre. Hay dos variantes:
