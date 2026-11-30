@@ -34,13 +34,22 @@ def descargar(url: str, carpeta: Path, al_progresar: CallbackProgreso | None = N
 
     Es la misma lógica que prueba_motor.py, pero convertida en función:
     - ya no usa input() ni print(): quien la llame decide qué hacer con el progreso.
-    - Si algo falla, yt-dlp lanza una excepción (DownloadError) y la dejamos subir:
-      el que llama decide cómo mostrar el error.
+    - Si algo falla (o el callback lanza una excepción para cancelar), borramos los
+      archivos a medias y dejamos subir la excepción: quien llama decide qué mostrar.
 
     OJO: esta función BLOQUEA hasta que la descarga termina. Desde una interfaz
     gráfica hay que llamarla en otro hilo.
     """
+    # Archivos que ESTA descarga ha ido escribiendo. Solo apuntamos los que aparecen con
+    # estado "downloading": si un vídeo ya estaba descargado de antes, yt-dlp solo manda
+    # "finished" y nunca lo apuntamos, así que jamás borraremos algo que ya tenías.
+    archivos_temporales: set[Path] = set()
+
     def hook(d: dict) -> None:
+        if d["status"] == "downloading":
+            for clave in ("tmpfilename", "filename"):
+                if d.get(clave):
+                    archivos_temporales.add(Path(d[clave]))
         progreso = _traducir(d)
         if progreso is not None and al_progresar is not None:
             al_progresar(progreso)
@@ -53,8 +62,25 @@ def descargar(url: str, carpeta: Path, al_progresar: CallbackProgreso | None = N
         "quiet": True,        # que yt-dlp no escriba en la consola...
         "noprogress": True,   # ...ni su propia barra de progreso: ya tenemos la nuestra
     }
-    with YoutubeDL(opciones) as ydl:
-        ydl.download([url])
+    try:
+        with YoutubeDL(opciones) as ydl:
+            ydl.download([url])
+    except BaseException:
+        # "except + raise" sin nombre: limpiamos y relanzamos LA MISMA excepción.
+        # BaseException para que también limpie si la excepción no es un error normal.
+        _borrar_temporales(archivos_temporales)
+        raise
+
+
+def _borrar_temporales(archivos: set[Path]) -> None:
+    """Borra lo que quedó a medias: el ".part", el ".ytdl" (notas internas de yt-dlp
+    para reanudar) y la parte de vídeo que ya bajó si faltaba unirla con el audio."""
+    for archivo in archivos:
+        for candidato in (archivo, archivo.with_name(archivo.name + ".ytdl")):
+            try:
+                candidato.unlink(missing_ok=True)
+            except OSError:
+                pass  # en uso o sin permisos: no es grave, solo queda basura
 
 
 def _traducir(d: dict) -> Progreso | None:
