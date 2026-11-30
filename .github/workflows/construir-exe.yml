@@ -3,8 +3,8 @@
 # Cuándo se ejecuta:
 #   - En cada pull request: comprueba que el .exe se sigue pudiendo construir.
 #   - A mano: pestaña "Actions" -> "Construir .exe" -> "Run workflow".
-#   - Al subir una etiqueta "v..." (p. ej. v1.0.0): además publica el .zip como
-#     "Release" en GitHub, listo para descargar.
+#   - Al crear una etiqueta "v..." (p. ej. v1.0.0), con "git push" o publicando una
+#     Release desde la página de GitHub: además adjunta el .zip a esa Release.
 #
 # El .zip queda en la página de cada ejecución, en "Artifacts".
 name: Construir .exe
@@ -45,4 +45,14 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME dist/Descargador-windows.zip --generate-notes
+        # Dos casos:
+        #  - La etiqueta se subió con "git push": la Release aún no existe -> la creamos.
+        #  - La Release se creó desde la página de GitHub (que crea la etiqueta a la vez):
+        #    ya existe -> solo le subimos el .zip (--clobber: reemplaza si ya estaba).
+        run: |
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME dist/Descargador-windows.zip --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME dist/Descargador-windows.zip --generate-notes
+          }
