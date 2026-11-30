@@ -1,0 +1,48 @@
+# Construye Descargador.exe en un Windows de GitHub, sin necesidad de tu PC.
+#
+# Cuándo se ejecuta:
+#   - En cada pull request: comprueba que el .exe se sigue pudiendo construir.
+#   - A mano: pestaña "Actions" -> "Construir .exe" -> "Run workflow".
+#   - Al subir una etiqueta "v..." (p. ej. v1.0.0): además publica el .zip como
+#     "Release" en GitHub, listo para descargar.
+#
+# El .zip queda en la página de cada ejecución, en "Artifacts".
+name: Construir .exe
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # necesario solo para publicar la Release al subir una etiqueta
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Construir y probar el .exe
+        shell: pwsh
+        run: .\empaquetar\construir.ps1
+
+      - name: Guardar el .zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: Descargador-windows
+          path: |
+            dist/Descargador-windows.zip
+            dist/autoprueba.txt
+
+      - name: Publicar Release (solo con etiquetas v...)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME dist/Descargador-windows.zip --generate-notes

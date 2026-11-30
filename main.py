@@ -1,19 +1,32 @@
-"""Punto de entrada: `python main.py`."""
+"""Punto de entrada: `python main.py` (o Descargador.exe).
+
+Opción para comprobar una instalación sin abrir la ventana:
+    python main.py --autoprueba informe.txt [enlace_de_prueba]
+"""
 import sys
 
-from PySide6.QtWidgets import QApplication
-
-from descargador.motor import actualizador
+from descargador import entorno
 
 
 def main() -> int:
-    # 0. ANTES de que nada importe yt_dlp: si descargamos una versión más nueva en una
-    #    sesión anterior, la ponemos en sys.path para que sea la que se use.
+    # -1. Lo primero de todo: PATH con FFmpeg/Deno incluidos y registro si no hay consola.
+    entorno.preparar()
+
+    # 0. ANTES de que nada importe yt_dlp: elegimos qué yt-dlp usar (el de serie o uno
+    #    más nuevo descargado en una sesión anterior) y lo ponemos en sys.path.
+    from descargador.motor import actualizador
     version_yt_dlp = actualizador.activar()
 
-    # Importamos la ventana AQUÍ y no arriba del archivo a propósito: la ventana importa
-    # el motor, y el motor importa yt_dlp. Si estuviera arriba, yt_dlp se cargaría
-    # antes del paso 0 y la actualización no tendría efecto.
+    if len(sys.argv) >= 3 and sys.argv[1] == "--autoprueba":
+        from descargador.autoprueba import ejecutar
+        url_prueba = sys.argv[3] if len(sys.argv) > 3 else None
+        return ejecutar(sys.argv[2], url_prueba, version_yt_dlp)
+
+    # Importamos Qt y la ventana AQUÍ y no arriba del archivo a propósito: la ventana
+    # importa el motor, y el motor importa yt_dlp. Si estuviera arriba, yt_dlp se
+    # cargaría antes del paso 0 y la actualización no tendría efecto.
+    from PySide6.QtWidgets import QApplication
+
     from descargador.ui.ventana_principal import VentanaPrincipal
 
     app = QApplication(sys.argv)                   # 1. Exactamente un QApplication

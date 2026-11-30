@@ -15,7 +15,7 @@ La lista completa se guarda en disco (historial.py) y se recupera al abrir.
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QThread, QTimer, QUrl
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeySequence
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -69,6 +69,10 @@ SIMULTANEAS_POR_DEFECTO = 3
 # "roles". Qt.UserRole está reservado para lo que queramos: ahí guardamos el id.
 ROL_ID = Qt.UserRole
 
+# __file__ es la ruta de este archivo; desde ahí llegamos a descargador/recursos/.
+# Funciona igual con "python main.py" y dentro del .exe (allí los recursos van incluidos).
+ICONO = Path(__file__).resolve().parent.parent / "recursos" / "icono.png"
+
 # Para archivos normales (.exe, .pdf...) la calidad de vídeo no aplica.
 TEXTO_ARCHIVO = "Archivo"
 
@@ -80,6 +84,7 @@ class VentanaPrincipal(QMainWindow):
     def __init__(self, version_yt_dlp: str) -> None:
         super().__init__()
         self.setWindowTitle("Descargador")
+        self.setWindowIcon(QIcon(str(ICONO)))
         self.resize(900, 500)
 
         # Cada descarga recibe un id único que no cambia nunca (1, 2, 3...).

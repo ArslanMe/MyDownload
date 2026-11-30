@@ -30,6 +30,7 @@ import zipfile
 from pathlib import Path
 
 from descargador.config import CARPETA_DATOS
+from descargador.entorno import CARPETA_INCLUIDA
 
 CARPETA = CARPETA_DATOS / "yt-dlp"
 ARCHIVO_ESTADO = CARPETA / "estado.json"   # qué versión descargamos y en qué archivos
@@ -45,31 +46,48 @@ MODULOS = {"yt-dlp": "yt_dlp", "yt-dlp-ejs": "yt_dlp_ejs"}
 # --------------------------------------------------------------------------
 
 def activar() -> str:
-    """Si hay una versión descargada MÁS NUEVA que la instalada, la pone en sys.path.
+    """Decide qué yt-dlp se usa en esta sesión y lo pone en sys.path. Devuelve su versión.
 
-    Devuelve la versión de yt-dlp que se va a usar en esta sesión.
+    Hay hasta dos candidatos:
+      - el "de serie": instalado con pip, o los .whl que acompañan al .exe;
+      - el descargado por este actualizador en una sesión anterior.
+    Gana el más nuevo.
     """
-    instalada = _version_instalada()
+    serie, archivos_serie = _version_de_serie()
     estado = _leer_estado()
     _limpiar_archivos_viejos(estado)
 
     descargada = estado.get("version")
     archivos = [CARPETA / nombre for nombre in estado.get("archivos", [])]
 
-    if descargada and all(a.is_file() for a in archivos) and _es_mas_nueva(descargada, instalada):
-        # insert(0, ...) = al principio: Python busca en sys.path por orden.
-        for archivo in reversed(archivos):
-            sys.path.insert(0, str(archivo))
-        return descargada
-    return instalada or "desconocida"
+    if descargada and all(a.is_file() for a in archivos) and _es_mas_nueva(descargada, serie):
+        usar, version = archivos, descargada
+    else:
+        usar, version = archivos_serie, serie
+    # insert(0, ...) = al principio: Python busca en sys.path por orden.
+    for archivo in reversed(usar):
+        sys.path.insert(0, str(archivo))
+    return version or "desconocida"
 
 
-def _version_instalada() -> str | None:
-    """Versión instalada con pip, leída de sus metadatos (¡sin importar yt_dlp!)."""
+def _version_de_serie() -> tuple[str | None, list[Path]]:
+    """Versión de yt-dlp que trae el programa "de serie", y sus .whl si hay que activarlos.
+
+    - Con "python main.py": la instalada con pip (leída de sus metadatos, ¡sin importar
+      yt_dlp!). No hay que añadir nada a sys.path: pip ya lo dejó accesible.
+    - En el .exe: yt-dlp NO va congelado dentro (ver construir.ps1), sino como .whl en
+      la carpeta del programa. Su versión sale del nombre: yt_dlp-2026.11.23-py3-...whl
+    """
+    if CARPETA_INCLUIDA is not None:
+        ruedas = sorted((CARPETA_INCLUIDA / "yt-dlp").glob("*.whl"))
+        for rueda in ruedas:
+            if rueda.name.startswith("yt_dlp-"):
+                return rueda.name.split("-")[1], ruedas
+        return None, []
     try:
-        return importlib.metadata.version("yt-dlp")
+        return importlib.metadata.version("yt-dlp"), []
     except importlib.metadata.PackageNotFoundError:
-        return None  # p. ej. dentro de un .exe empaquetado sin metadatos
+        return None, []
 
 
 # --------------------------------------------------------------------------
