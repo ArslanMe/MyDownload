@@ -29,8 +29,56 @@ class Progreso:
 CallbackProgreso = Callable[[Progreso], None]
 
 
-def descargar(url: str, carpeta: Path, al_progresar: CallbackProgreso | None = None) -> None:
-    """Descarga un vídeo de YouTube en `carpeta` (máx. 720p, MP4).
+@dataclass(frozen=True)  # frozen = inmutable: un Formato no cambia una vez creado
+class Formato:
+    """Una opción del selector de calidad."""
+    id: str          # clave fija para guardar la preferencia ("720p", "mp3"...)
+    nombre: str      # lo que ve el usuario
+    selector: str    # la "receta" de yt-dlp para elegir qué archivos bajar
+    solo_audio: bool = False
+
+
+def _video(altura: int) -> str:
+    """Construye el selector para "vídeo de como mucho `altura` píxeles", en MP4.
+
+    Se lee de izquierda a derecha; la barra "/" significa "si no hay, prueba lo siguiente":
+      1. bv*[...][ext=mp4]+ba[ext=m4a]  mejor vídeo MP4 + mejor audio M4A (se unen con FFmpeg)
+      2. b[...][ext=mp4]                un único archivo MP4 que ya traiga vídeo y audio
+      3. bv*[...]+ba / b[...]           lo que haya, aunque no sea MP4 (si hay que unir
+                                        vídeo y audio, el resultado sí será MP4)
+
+    "height<=?720": el "?" significa "o altura desconocida". Sin él, en webs que no
+    informan la altura no se encontraría NINGÚN formato y la descarga fallaría.
+    """
+    h = f"[height<=?{altura}]"
+    return f"bv*{h}[ext=mp4]+ba[ext=m4a]/b{h}[ext=mp4]/bv*{h}+ba/b{h}"
+
+
+# La lista que verá el usuario, en este orden. Para añadir una opción basta con
+# añadir una línea aquí: la interfaz la mostrará sola.
+FORMATOS = [
+    Formato("mejor", "Mejor calidad", "bv*+ba/b"),
+    Formato("1080p", "Vídeo 1080p", _video(1080)),
+    Formato("720p", "Vídeo 720p", _video(720)),
+    Formato("480p", "Vídeo 480p", _video(480)),
+    Formato("360p", "Vídeo 360p", _video(360)),
+    Formato("mp3", "Solo audio (MP3)", "ba/b", solo_audio=True),
+]
+FORMATO_POR_DEFECTO = "720p"  # lo que hacía prueba_motor.py
+
+
+def buscar_formato(id_formato: str) -> Formato:
+    """Devuelve el Formato con ese id, o el de por defecto si no existe
+    (por ejemplo, si guardamos uno que en una versión nueva hemos quitado)."""
+    for formato in FORMATOS:
+        if formato.id == id_formato:
+            return formato
+    return buscar_formato(FORMATO_POR_DEFECTO)
+
+
+def descargar(url: str, carpeta: Path, formato: Formato,
+              al_progresar: CallbackProgreso | None = None) -> None:
+    """Descarga `url` en `carpeta` con la calidad indicada por `formato`.
 
     Es la misma lógica que prueba_motor.py, pero convertida en función:
     - ya no usa input() ni print(): quien la llame decide qué hacer con el progreso.
@@ -56,12 +104,24 @@ def descargar(url: str, carpeta: Path, al_progresar: CallbackProgreso | None = N
 
     opciones = {
         "outtmpl": str(carpeta / "%(title)s.%(ext)s"),
-        "format": "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720]",
-        "merge_output_format": "mp4",
+        "format": formato.selector,
+        # Si el enlace es "watch?v=...&list=...", bajar SOLO ese vídeo. Las listas las
+        # trocea antes la interfaz (ver listas.py) en una descarga por vídeo.
+        "noplaylist": True,
         "progress_hooks": [hook],
         "quiet": True,        # que yt-dlp no escriba en la consola...
         "noprogress": True,   # ...ni su propia barra de progreso: ya tenemos la nuestra
     }
+    if formato.solo_audio:
+        # Los "postprocesadores" son pasos que yt-dlp ejecuta DESPUÉS de bajar el archivo,
+        # usando FFmpeg. Aquí: convertir a MP3 y escribir título/artista en el archivo.
+        opciones["postprocessors"] = [
+            {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"},
+            {"key": "FFmpegMetadata"},
+        ]
+    else:
+        # Si hubo que unir vídeo y audio (o el vídeo no era MP4), el resultado será MP4.
+        opciones["merge_output_format"] = "mp4"
     try:
         with YoutubeDL(opciones) as ydl:
             ydl.download([url])

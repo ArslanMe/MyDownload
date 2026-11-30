@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-from descargador.motor.descarga import Progreso, descargar
+from descargador.motor.descarga import Formato, Progreso, descargar
 
 
 class DescargaCancelada(Exception):
@@ -30,11 +30,12 @@ class HiloDescarga(QThread):
     completado = Signal(int)         # id
     fallido = Signal(int, str)       # id, mensaje de error
 
-    def __init__(self, id_descarga: int, url: str, carpeta: Path) -> None:
+    def __init__(self, id_descarga: int, url: str, carpeta: Path, formato: Formato) -> None:
         super().__init__()
         self.id_descarga = id_descarga
         self.url = url
         self.carpeta = carpeta
+        self.formato = formato
         self._cancelar = False
 
     def cancelar(self) -> None:
@@ -50,7 +51,7 @@ class HiloDescarga(QThread):
         """Lo que está dentro de run() se ejecuta en el hilo secundario.
         Ojo: se arranca con hilo.start(), NUNCA llamando a run() directamente."""
         try:
-            descargar(self.url, self.carpeta, self._al_progresar)
+            descargar(self.url, self.carpeta, self.formato, self._al_progresar)
         except DescargaCancelada:
             self.fallido.emit(self.id_descarga, "Cancelada")
         except Exception as error:  # noqa: BLE001 - cualquier fallo debe llegar a la tabla
