@@ -4,10 +4,11 @@ Barra para pegar el enlace, botón, barra de herramientas y tabla de descargas.
 Cada descarga corre en su propio HiloDescarga (ver hilo_descarga.py) y nos avisa
 mediante señales.
 """
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QSettings, Qt, QUrl
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -24,13 +25,18 @@ from PySide6.QtWidgets import (
 )
 
 from descargador.config import CARPETA_DESCARGAS
-from descargador.motor.descarga import Progreso, formatear_velocidad
+from descargador.motor.descarga import FORMATOS, Progreso, buscar_formato, formatear_velocidad
 from descargador.ui.hilo_actualizacion import HiloActualizacion
 from descargador.ui.hilo_descarga import HiloDescarga
 
 # Columnas de la tabla. Guardamos los índices en constantes para no usar "números mágicos".
-COLUMNAS = ["Nombre", "Progreso", "Velocidad", "Estado"]
-COL_NOMBRE, COL_PROGRESO, COL_VELOCIDAD, COL_ESTADO = range(len(COLUMNAS))
+# Gracias a esto, añadir la columna "Formato" solo ha obligado a tocar estas dos líneas:
+# todo el código usa COL_PROGRESO, etc., nunca el número a pelo.
+COLUMNAS = ["Nombre", "Formato", "Progreso", "Velocidad", "Estado"]
+COL_NOMBRE, COL_FORMATO, COL_PROGRESO, COL_VELOCIDAD, COL_ESTADO = range(len(COLUMNAS))
+
+# Clave con la que guardamos la última calidad elegida (ver QSettings más abajo).
+AJUSTE_FORMATO = "descarga/formato"
 
 # Cada celda de Qt puede guardar datos "invisibles" además del texto, en distintos
 # "roles". Qt.UserRole está reservado para lo que queramos: ahí guardamos el id.
@@ -62,6 +68,20 @@ class VentanaPrincipal(QMainWindow):
         self.campo_url.setPlaceholderText("Pega aquí el enlace de YouTube…")
         self.campo_url.setClearButtonEnabled(True)
 
+        # Desplegable de calidad. addItem(texto, dato): el texto es lo que se ve y el
+        # "dato" es un objeto cualquiera que va pegado a esa opción; aquí, el Formato.
+        self.selector_formato = QComboBox()
+        for formato in FORMATOS:
+            self.selector_formato.addItem(formato.nombre, formato)
+        self.selector_formato.setToolTip("Calidad y formato de las próximas descargas")
+
+        # QSettings guarda preferencias entre sesiones sin que tengamos que elegir archivo:
+        # en Windows van al Registro (HKEY_CURRENT_USER\Software\Descargador),
+        # en Linux a un .conf y en Android a su almacenamiento propio.
+        self.ajustes = QSettings()
+        guardado = buscar_formato(self.ajustes.value(AJUSTE_FORMATO, ""))
+        self.selector_formato.setCurrentIndex(FORMATOS.index(guardado))
+
         self.boton_descargar = QPushButton("Descargar")
 
         self.tabla = QTableWidget(0, len(COLUMNAS))  # 0 filas al principio
@@ -74,14 +94,15 @@ class VentanaPrincipal(QMainWindow):
         cabecera.setSectionResizeMode(COL_NOMBRE, QHeaderView.Stretch)  # el nombre ocupa lo que sobra
         cabecera.setSectionResizeMode(COL_PROGRESO, QHeaderView.Fixed)  # ancho fijo para la barra
         self.tabla.setColumnWidth(COL_PROGRESO, 160)
-        for col in (COL_VELOCIDAD, COL_ESTADO):
+        for col in (COL_FORMATO, COL_VELOCIDAD, COL_ESTADO):
             cabecera.setSectionResizeMode(col, QHeaderView.ResizeToContents)
 
         self._crear_acciones()
 
         # 2) Los colocamos con "layouts" (Qt calcula tamaños y posiciones por nosotros).
-        fila_superior = QHBoxLayout()           # horizontal: [campo URL][botón]
+        fila_superior = QHBoxLayout()           # horizontal: [campo URL][calidad][botón]
         fila_superior.addWidget(self.campo_url)
+        fila_superior.addWidget(self.selector_formato)
         fila_superior.addWidget(self.boton_descargar)
 
         disposicion = QVBoxLayout()             # vertical: fila superior encima de la tabla
@@ -112,6 +133,9 @@ class VentanaPrincipal(QMainWindow):
         # 3) Conectamos señales -> slots: "cuando pase X, llama a esta función".
         self.boton_descargar.clicked.connect(self.al_pulsar_descargar)
         self.campo_url.returnPressed.connect(self.al_pulsar_descargar)  # Enter también sirve
+        # Guardamos la calidad en cuanto el usuario la cambia (no hace falta esperar a salir).
+        self.selector_formato.currentIndexChanged.connect(
+            lambda: self.ajustes.setValue(AJUSTE_FORMATO, self.selector_formato.currentData().id))
         # Cada vez que cambia la selección, revisamos qué acciones tienen sentido.
         self.tabla.itemSelectionChanged.connect(self._actualizar_acciones)
 
@@ -160,13 +184,16 @@ class VentanaPrincipal(QMainWindow):
             self.statusBar().showMessage("Primero pega un enlace", 3000)  # 3000 ms
             return
 
+        # currentData() devuelve el "dato" que pegamos a la opción elegida: el Formato.
+        formato = self.selector_formato.currentData()
+
         id_descarga = self.siguiente_id
         self.siguiente_id += 1
-        self.agregar_fila(id_descarga, url)
+        self.agregar_fila(id_descarga, url, formato.nombre)
         self.campo_url.clear()
 
         CARPETA_DESCARGAS.mkdir(parents=True, exist_ok=True)
-        hilo = HiloDescarga(id_descarga, url, CARPETA_DESCARGAS)
+        hilo = HiloDescarga(id_descarga, url, CARPETA_DESCARGAS, formato)
         # Conectamos las señales del hilo con métodos de la ventana. Como el hilo emite
         # desde otro hilo, Qt pone cada aviso "en cola" y lo ejecuta en el hilo principal.
         hilo.progreso.connect(self.al_progresar)
@@ -300,7 +327,7 @@ class VentanaPrincipal(QMainWindow):
 
     # ---- Utilidades de la tabla ----
 
-    def agregar_fila(self, id_descarga: int, nombre: str) -> None:
+    def agregar_fila(self, id_descarga: int, nombre: str, formato: str) -> None:
         """Añade una descarga al final de la tabla."""
         fila = self.tabla.rowCount()
         self.tabla.insertRow(fila)
@@ -308,6 +335,7 @@ class VentanaPrincipal(QMainWindow):
         item_nombre = QTableWidgetItem(nombre)
         item_nombre.setData(ROL_ID, id_descarga)  # el id viaja "escondido" en la celda
         self.tabla.setItem(fila, COL_NOMBRE, item_nombre)
+        self.tabla.setItem(fila, COL_FORMATO, QTableWidgetItem(formato))
 
         barra = QProgressBar()        # un widget de verdad dentro de una celda
         barra.setRange(0, 100)

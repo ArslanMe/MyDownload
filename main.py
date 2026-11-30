@@ -17,6 +17,9 @@ def main() -> int:
     from descargador.ui.ventana_principal import VentanaPrincipal
 
     app = QApplication(sys.argv)                   # 1. Exactamente un QApplication
+    # Nombre del programa: QSettings lo usa para saber DÓNDE guardar las preferencias.
+    app.setOrganizationName("Descargador")
+    app.setApplicationName("Descargador")
     ventana = VentanaPrincipal(version_yt_dlp)     # 2. Creamos la ventana…
     ventana.show()                                 # 3. …la mostramos…
     return app.exec()                              # 4. …y entramos en el bucle de eventos
