@@ -87,7 +87,13 @@ Las pruebas (`tests/`) descargan de verdad desde un servidor local que provoca f
 
 El script descarga FFmpeg y Deno (solo la primera vez), construye `dist\Descargador\Descargador.exe` con PyInstaller, lo **prueba** (`Descargador.exe --autoprueba`, que comprueba yt-dlp, FFmpeg, Deno y hace una descarga real) y crea `dist\Descargador-windows.zip`.
 
-También se construye solo en GitHub (**Actions → Construir .exe**) en cada pull request. Para publicar una versión en **Releases**, sube una etiqueta:
+También se construye solo en GitHub (**Actions → Construir .exe**) en cada pull request.
+
+### Publicar una versión
+
+**Desde la página de GitHub:** *Releases → Draft a new release*, escribe la etiqueta (por ejemplo `v0.1.0`) y elige *Create new tag on publish*, con `main` como destino, y pulsa *Publish release*. GitHub Actions construye el `.exe`, lo prueba y adjunta `Descargador-windows.zip` a esa Release en unos minutos.
+
+**Desde la terminal:** lo mismo, subiendo la etiqueta:
 
 ```powershell
 git tag v1.0.0
