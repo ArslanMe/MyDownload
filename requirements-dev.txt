@@ -1,0 +1,4 @@
+# Lo necesario para desarrollar (además de requirements.txt):
+#   pip install -r requirements-dev.txt
+-r requirements.txt
+pytest

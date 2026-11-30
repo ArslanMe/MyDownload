@@ -18,6 +18,8 @@ Pega un enlace y el programa decide cómo bajarlo:
   - **Vigilar portapapeles**: al copiar (Ctrl+C) un enlace de vídeo o de archivo en el navegador, aparece solo en el capturador. Las páginas normales no se capturan solas, para no llenarlo de ruido.
   - Puedes pegar **varios enlaces a la vez** (un texto con muchos enlaces): se agrupan en un paquete.
   - Botón derecho: marcar, desmarcar, copiar enlaces (Ctrl+C) y quitar (Supr).
+- **Varias conexiones por descarga** (archivos normales): si el servidor lo permite, el archivo se baja en trozos por varias conexiones a la vez (8 por defecto, ajustable de 1 a 16 en la barra). En servidores que limitan la velocidad de cada conexión, va varias veces más rápido.
+- **Reanudar**: una descarga cancelada, cortada o interrumpida al cerrar el programa sigue **por donde iba** con *Reintentar*, sin volver a bajar lo que ya tenía. Antes de continuar se comprueba que el archivo del servidor no ha cambiado; si cambió, empieza de cero.
 - **Calidad**: mejor calidad, 1080p, 720p, 480p, 360p o solo audio (MP3).
 - **Cola de descargas**: eliges cuántas descargas van a la vez (1–10); las demás esperan "En cola".
 - **Cancelar, quitar y reintentar**: con la barra de herramientas o el botón derecho del ratón. Las descargas canceladas no dejan archivos a medias.
@@ -62,6 +64,15 @@ pip install -r requirements.txt
 python main.py
 ```
 
+### Pruebas automáticas
+
+```powershell
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+Las pruebas (`tests/`) descargan de verdad desde un servidor local que provoca fallos a voluntad (`tests/servidor_pruebas.py`): conexiones lentas, cortes, límite de conexiones, servidores sin trozos y archivos que cambian. Comprueban que el archivo descargado es idéntico byte a byte y que al reanudar no se repite lo ya bajado. En GitHub se ejecutan solas en Windows en cada pull request (**Actions → Pruebas**).
+
 ### Construir el .exe
 
 ```powershell
@@ -83,6 +94,7 @@ git push origin v1.0.0
 
 ```
 main.py                        Punto de entrada: activa el yt-dlp más nuevo y abre la ventana
+tests/                         Pruebas automáticas (pytest) y servidor de pruebas con fallos
 empaquetar/                    Construcción del .exe (construir.ps1, descargador.spec, icono)
 descargador/
 ├── config.py                  Carpetas por defecto (descargas y datos del programa)
@@ -91,7 +103,8 @@ descargador/
 ├── historial.py               Guarda/carga la lista de descargas (JSON)
 ├── motor/                     Lógica de descarga, SIN interfaz (se puede usar desde un script)
 │   ├── descarga.py            Decide el motor (yt-dlp o HTTP) y define las calidades
-│   ├── archivo.py             Descargador HTTP propio para archivos normales
+│   ├── archivo.py             Descargador HTTP propio: varias conexiones y reanudación
+│   ├── segmentos.py           Planificador: qué trozo del archivo baja cada conexión
 │   ├── listas.py              Lee listas de reproducción y canales
 │   ├── capturador.py          Busca enlaces en una página y comprueba tamaño/disponibilidad
 │   └── actualizador.py        Actualización automática de yt-dlp

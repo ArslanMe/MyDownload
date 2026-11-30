@@ -30,12 +30,14 @@ class HiloDescarga(QThread):
     completado = Signal(int)         # id
     fallido = Signal(int, str)       # id, mensaje de error
 
-    def __init__(self, id_descarga: int, url: str, carpeta: Path, formato: Formato) -> None:
+    def __init__(self, id_descarga: int, url: str, carpeta: Path, formato: Formato,
+                 conexiones: int = 8) -> None:
         super().__init__()
         self.id_descarga = id_descarga
         self.url = url
         self.carpeta = carpeta
         self.formato = formato
+        self.conexiones = conexiones
         self._cancelar = False
 
     def cancelar(self) -> None:
@@ -51,7 +53,7 @@ class HiloDescarga(QThread):
         """Lo que está dentro de run() se ejecuta en el hilo secundario.
         Ojo: se arranca con hilo.start(), NUNCA llamando a run() directamente."""
         try:
-            descargar(self.url, self.carpeta, self.formato, self._al_progresar)
+            descargar(self.url, self.carpeta, self.formato, self._al_progresar, self.conexiones)
         except DescargaCancelada:
             self.fallido.emit(self.id_descarga, "Cancelada")
         except Exception as error:  # noqa: BLE001 - cualquier fallo debe llegar a la tabla

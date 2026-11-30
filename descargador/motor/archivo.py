@@ -5,25 +5,67 @@ este descargador propio, que:
   - toma el nombre que propone el servidor (cabecera Content-Disposition) o, si no
     hay, el del enlace;
   - no pisa archivos que ya tengas: "manual.pdf" -> "manual (1).pdf";
-  - descarga a un ".part" y solo al terminar lo renombra, igual que yt-dlp.
+  - descarga a un ".part" y solo al terminar lo renombra, igual que yt-dlp;
+  - usa VARIAS CONEXIONES a la vez si el servidor lo permite, y puede REANUDAR una
+    descarga cancelada, cortada o interrumpida por un cierre del programa.
+
+Cómo funciona con varias conexiones:
+
+    El servidor dice "Accept-Ranges: bytes"  ->  podemos pedir trozos:
+        GET /archivo.zip   Range: bytes=0-52428799          (conexión 1: primeros 50 MB)
+        GET /archivo.zip   Range: bytes=52428800-104857599  (conexión 2: siguientes 50 MB)
+    Cada conexión escribe su trozo en SU posición dentro de "archivo.zip.part" (que se
+    crea ya con el tamaño final). Qué trozo baja cada una lo decide segmentos.py.
+
+    Cada segundo se guarda en "archivo.zip.part.estado" (JSON) cuánto lleva cada trozo.
+    Si la descarga se interrumpe, al reintentarla se lee ese estado y se sigue por donde
+    iba, tras comprobar que el archivo del servidor no ha cambiado.
 """
+import json
+import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Callable
+from urllib.error import HTTPError
 from urllib.parse import unquote, urlparse
 from urllib.request import Request, urlopen
 
 from yt_dlp.utils import sanitize_filename
+
+from descargador.motor import segmentos as plan
+from descargador.motor.segmentos import Segmento
 
 # Algunos servidores rechazan a los programas que no se presentan como un navegador.
 CABECERAS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Descargador/1.0"}
 TIEMPO_ESPERA = 30          # segundos sin recibir nada antes de rendirse
 TAMANO_BLOQUE = 256 * 1024  # leemos de 256 KB en 256 KB
 AVISAR_CADA = 0.3           # segundos entre avisos de progreso (no saturar la interfaz)
+GUARDAR_CADA = 1.0          # segundos entre guardados del estado (para reanudar)
+CONEXIONES_POR_DEFECTO = 8
+REINTENTOS = 5              # fallos seguidos de una conexión antes de rendirse
+SUFIJO_PARTE = ".part"
+SUFIJO_ESTADO = ".part.estado"
+
+# al_progresar(nombre, descargado, total, velocidad, conexiones). Si lanza una excepción
+# (así cancela la interfaz), la descarga se detiene; lo bajado se conserva si se puede
+# reanudar.
+CallbackArchivo = Callable[[str, int, int | None, float | None, int], None]
+
+# Destinos que se están descargando ahora mismo en este programa: dos descargas del
+# mismo enlace a la vez no deben compartir el mismo ".part".
+_en_uso: set[Path] = set()
+_candado_en_uso = threading.Lock()
 
 
-def abrir(url: str, metodo: str = "GET", tiempo_espera: float = TIEMPO_ESPERA):
+class _SinRangos(Exception):
+    """El servidor ignoró nuestro "Range" (respondió 200 con el archivo entero): o no
+    admite trozos, o el archivo cambió (If-Range). Toca bajarlo entero de una vez."""
+
+
+def abrir(url: str, metodo: str = "GET", tiempo_espera: float = TIEMPO_ESPERA,
+          cabeceras: dict | None = None):
     """Se conecta y devuelve la respuesta SIN leer el contenido todavía.
 
     Así podemos mirar las cabeceras (qué tipo de contenido es, cuánto pesa, cómo se
@@ -32,7 +74,7 @@ def abrir(url: str, metodo: str = "GET", tiempo_espera: float = TIEMPO_ESPERA):
     metodo="HEAD" pide SOLO las cabeceras: el servidor no envía el archivo. Es lo que
     usa el capturador para saber el tamaño de 50 archivos sin descargarlos.
     """
-    peticion = Request(url, headers=CABECERAS, method=metodo)
+    peticion = Request(url, headers={**CABECERAS, **(cabeceras or {})}, method=metodo)
     return urlopen(peticion, timeout=tiempo_espera)
 
 
@@ -42,24 +84,317 @@ def es_pagina_web(respuesta) -> bool:
     return respuesta.headers.get_content_type() in ("text/html", "application/xhtml+xml")
 
 
-def guardar(respuesta, carpeta: Path, al_progresar: Callable[[str, float | None, float | None], None]) -> Path:
-    """Guarda el contenido de `respuesta` en `carpeta` y devuelve la ruta final.
+# --------------------------------------------------------------------------------------
+# Punto de entrada
+# --------------------------------------------------------------------------------------
 
-    `al_progresar(nombre, porcentaje, velocidad)` se llama cada ~0,3 s. Si lanza una
-    excepción (así cancelamos), se borra el ".part" y la excepción sigue su camino.
+def descargar(url: str, respuesta, carpeta: Path, al_progresar: CallbackArchivo,
+              conexiones: int = CONEXIONES_POR_DEFECTO) -> Path:
+    """Descarga el archivo de `respuesta` (ya abierta con abrir(url)) y devuelve su ruta.
+
+    Elige el método según lo que permita el servidor:
+      - tamaño conocido y "Accept-Ranges: bytes" -> varias conexiones y reanudable;
+      - si no                                    -> una conexión, sin reanudación.
     """
     carpeta.mkdir(parents=True, exist_ok=True)
-    destino = _sin_repetir(carpeta / nombre_de_archivo(respuesta))
-    temporal = destino.with_name(destino.name + ".part")
+    total = _tamano(respuesta)
+    admite_trozos = respuesta.headers.get("Accept-Ranges", "").lower() == "bytes"
 
-    # Content-Length = tamaño en bytes. Puede faltar (p. ej. archivos generados al vuelo).
-    total = int(respuesta.headers.get("Content-Length") or 0) or None
+    if not (total and admite_trozos):
+        return _una_conexion(respuesta, carpeta, al_progresar)
+
+    nombre = nombre_de_archivo(respuesta)
+    validadores = _validadores(respuesta)
+    url_final = respuesta.url      # tras redirecciones: las conexiones van directas ahí
+    respuesta.close()              # no leemos su contenido: cada conexión pide su trozo
+
+    destino, segmentos = _preparar(carpeta, nombre, url, total, validadores)
+    try:
+        descarga = _DescargaSegmentada(url, url_final, destino, total, validadores,
+                                       segmentos, conexiones, al_progresar)
+        try:
+            return descarga.ejecutar()
+        except _SinRangos:
+            # El servidor dijo que admitía trozos pero no lo cumple (o el archivo cambió):
+            # empezamos de cero, con una sola conexión.
+            _borrar_parcial(destino)
+            return _una_conexion(abrir(url), carpeta, al_progresar, destino)
+    finally:
+        with _candado_en_uso:
+            _en_uso.discard(destino)
+
+
+def descartar_parcial(url: str, carpeta: Path) -> bool:
+    """Borra lo bajado a medias de `url` en `carpeta` (al quitar una descarga de la
+    lista). Devuelve True si había algo que borrar."""
+    if not carpeta.is_dir():
+        return False
+    borrado = False
+    for estado in carpeta.glob(f"*{SUFIJO_ESTADO}"):
+        if _leer_estado(estado).get("url") == url:
+            destino = estado.with_name(estado.name.removesuffix(SUFIJO_ESTADO))
+            with _candado_en_uso:
+                if destino in _en_uso:
+                    continue  # se está descargando ahora mismo
+            _borrar_parcial(destino)
+            borrado = True
+    return borrado
+
+
+# --------------------------------------------------------------------------------------
+# Reanudar: ¿hay algo a medias de este mismo archivo?
+# --------------------------------------------------------------------------------------
+
+def _preparar(carpeta: Path, nombre: str, url: str, total: int,
+              validadores: dict) -> tuple[Path, list[Segmento]]:
+    """Elige el destino y los segmentos de partida: los del estado guardado si se puede
+    reanudar, o uno solo con el archivo entero si se empieza de cero."""
+    base = carpeta / nombre
+    with _candado_en_uso:
+        # Recorremos "x.zip", "x (1).zip", "x (2).zip"... mientras exista algo con ese
+        # nombre, buscando un ".part" a medias de ESTE enlace.
+        for candidata in _candidatas(base):
+            ocupada = candidata.exists() or _parte(candidata).exists()
+            if not ocupada:
+                break  # hueco libre: aquí empezaremos de cero
+            if candidata in _en_uso:
+                continue
+            estado = _leer_estado(_estado(candidata))
+            if estado.get("url") == url and _parte(candidata).exists():
+                if (estado.get("total") == total and estado.get("validadores") == validadores
+                        and _parte(candidata).stat().st_size == total):
+                    _en_uso.add(candidata)
+                    segmentos = [Segmento(i, f, h) for i, f, h in estado["segmentos"]]
+                    return candidata, segmentos
+                # Mismo enlace, pero el archivo del servidor ya no es el mismo (otro
+                # tamaño, otro ETag...): lo bajado no sirve. Empezamos de cero aquí.
+                _borrar_parcial(candidata)
+                break
+        _en_uso.add(candidata)
+
+    # Creamos el ".part" con el tamaño final de una vez: así cada conexión puede
+    # escribir en su posición aunque las anteriores aún no hayan llegado hasta ahí.
+    with open(_parte(candidata), "wb") as f:
+        f.truncate(total)
+    return candidata, [Segmento(0, total)]
+
+
+def _candidatas(base: Path):
+    """Genera "x.zip", "x (1).zip", "x (2).zip"... ("yield": ver capturador._aplanar)."""
+    yield base
+    n = 1
+    while True:
+        yield base.with_name(f"{base.stem} ({n}){base.suffix}")
+        n += 1
+
+
+# --------------------------------------------------------------------------------------
+# Varias conexiones
+# --------------------------------------------------------------------------------------
+
+class _DescargaSegmentada:
+    """Coordina N hilos "trabajadores", cada uno con su conexión, y vigila el progreso.
+
+    El hilo que llama a ejecutar() hace de "capataz": no descarga, sino que cada 0,3 s
+    avisa del progreso, cada segundo guarda el estado y comprueba si hay que parar.
+    """
+
+    def __init__(self, url, url_final, destino, total, validadores, segmentos,
+                 conexiones, al_progresar):
+        self.url, self.url_final = url, url_final
+        self.destino, self.total = destino, total
+        self.validadores, self.segmentos = validadores, segmentos
+        self.conexiones = max(1, conexiones)
+        self.al_progresar = al_progresar
+        # El candado protege self.segmentos: varios hilos los leen y los cambian, y sin
+        # él dos podrían "partir" el mismo trozo a la vez y pisarse.
+        self.candado = threading.Lock()
+        # Event: una bandera que varios hilos pueden consultar o esperar. Al activarla,
+        # todos los trabajadores dejan lo que están haciendo.
+        self.parar = threading.Event()
+        self.error: BaseException | None = None
+        self.hilos: list[threading.Thread] = []
+        self.activas = 0       # conexiones recibiendo datos ahora mismo
+
+    def ejecutar(self) -> Path:
+        for _ in range(self.conexiones):
+            self._lanzar_trabajador()
+
+        nombre = self.destino.name
+        anterior, momento = plan.total_hecho(self.segmentos), time.monotonic()
+        ultimo_guardado = momento
+        try:
+            while True:
+                self.parar.wait(AVISAR_CADA)   # espera 0,3 s (o menos si hay que parar)
+                # Un trabajador que se rinde guarda su error y activa "parar": aquí, en el
+                # hilo del capataz, lo relanzamos para que llegue a quien nos llamó.
+                if self.error is not None:
+                    raise self.error
+
+                with self.candado:
+                    hecho = plan.total_hecho(self.segmentos)
+                    terminado = plan.completo(self.segmentos, self.total)
+                    vivos = any(h.is_alive() for h in self.hilos)
+                    pendiente = any(s.pendiente > 0 for s in self.segmentos)
+                if terminado:
+                    break
+                if not vivos and pendiente:
+                    # Todas las conexiones acabaron pero queda un trozo sin dueño (una lo
+                    # soltó porque el servidor no admitía tantas): lanzamos otra.
+                    self._lanzar_trabajador()
+
+                ahora = time.monotonic()
+                velocidad = (hecho - anterior) / (ahora - momento) if ahora > momento else None
+                anterior, momento = hecho, ahora
+                # Si el usuario cancela, al_progresar lanza una excepción aquí mismo.
+                self.al_progresar(nombre, hecho, self.total, velocidad, self.activas)
+                if ahora - ultimo_guardado >= GUARDAR_CADA:
+                    self._guardar_estado()
+                    ultimo_guardado = ahora
+        except BaseException:
+            self._detener()
+            self._guardar_estado()   # lo bajado se conserva para reanudar más tarde
+            raise
+
+        self._detener()
+        if self.destino.exists():
+            raise FileExistsError(f"Ya existe {self.destino.name}")
+        _parte(self.destino).replace(self.destino)   # ".part" -> nombre definitivo
+        _estado(self.destino).unlink(missing_ok=True)
+        self.al_progresar(nombre, self.total, self.total, None, 0)
+        return self.destino
+
+    def _lanzar_trabajador(self) -> None:
+        # daemon=True: si el programa se cierra de golpe, estos hilos no lo retienen.
+        hilo = threading.Thread(target=self._trabajador, daemon=True)
+        self.hilos.append(hilo)
+        hilo.start()
+
+    def _detener(self) -> None:
+        self.parar.set()
+        for hilo in self.hilos:
+            hilo.join(timeout=TIEMPO_ESPERA)
+
+    def _trabajador(self) -> None:
+        """Lo que hace cada conexión: pedir trozos y bajarlos hasta que no quede nada."""
+        fallos = 0
+        with self.candado:
+            segmento = plan.tomar(self.segmentos)
+        while segmento is not None and not self.parar.is_set():
+            try:
+                self._bajar(segmento)
+                fallos = 0
+                with self.candado:
+                    segmento.ocupado = False
+                    segmento = plan.tomar(self.segmentos)
+            except _SinRangos as error:
+                self.error = error
+                self.parar.set()
+                return
+            except HTTPError as error:
+                if error.code in (429, 503) and self._quedan_otras():
+                    # "Demasiadas peticiones": el servidor no quiere tantas conexiones.
+                    # Soltamos el trozo (lo cogerá otra conexión) y nos retiramos.
+                    with self.candado:
+                        segmento.ocupado = False
+                    return
+                fallos = self._reintentar(fallos, error)
+            except OSError as error:    # corte, tiempo agotado, servidor caído...
+                fallos = self._reintentar(fallos, error)
+        if segmento is not None:
+            with self.candado:
+                segmento.ocupado = False
+
+    def _reintentar(self, fallos: int, error: BaseException) -> int:
+        fallos += 1
+        if fallos > REINTENTOS:
+            self.error = error
+            self.parar.set()
+        else:
+            # Espera creciente: 1, 2, 4, 8, 16 s. wait() en vez de sleep() para poder
+            # despertar en cuanto alguien pida parar.
+            self.parar.wait(2 ** (fallos - 1))
+        return fallos
+
+    def _quedan_otras(self) -> bool:
+        actual = threading.current_thread()
+        return any(h.is_alive() and h is not actual for h in self.hilos)
+
+    def _bajar(self, segmento: Segmento) -> None:
+        with self.candado:
+            desde, hasta = segmento.posicion, segmento.fin - 1
+        if desde > hasta:
+            return
+        cabeceras = {"Range": f"bytes={desde}-{hasta}"}
+        if self.validadores.get("if_range"):
+            # If-Range: "dame este trozo SOLO si el archivo sigue siendo el mismo; si
+            # cambió, mándame el archivo entero". Así nunca mezclamos dos versiones.
+            cabeceras["If-Range"] = self.validadores["if_range"]
+        respuesta = abrir(self.url_final, cabeceras=cabeceras)
+        with respuesta:
+            if respuesta.status != 206:   # 206 Partial Content = "aquí tienes el trozo"
+                raise _SinRangos()
+            with self.candado:
+                self.activas += 1
+            try:
+                # buffering=0: sin búfer intermedio de Python, cada write() va directo al
+                # sistema. Así, si el programa se cae, lo que el estado dice "escrito" lo
+                # está de verdad. Cada conexión abre el archivo por su cuenta.
+                with open(_parte(self.destino), "r+b", buffering=0) as archivo:
+                    while not self.parar.is_set():
+                        # read1() devuelve en cuanto llega ALGO (hasta 256 KB), sin esperar
+                        # a juntar el bloque entero: con un servidor lento, el progreso y
+                        # la cancelación responden enseguida.
+                        bloque = respuesta.read1(TAMANO_BLOQUE)
+                        if not bloque:
+                            raise ConnectionError("el servidor cortó la conexión")
+                        with self.candado:
+                            # Otra conexión puede habernos "robado" la segunda mitad de
+                            # nuestro trozo mientras leíamos: solo escribimos hasta el fin
+                            # ACTUAL. Escribimos con el candado cogido para que el estado
+                            # guardado nunca diga más de lo que hay en el disco.
+                            cabe = min(len(bloque), segmento.pendiente)
+                            archivo.seek(segmento.posicion)
+                            archivo.write(bloque[:cabe])
+                            segmento.hecho += cabe
+                            if segmento.pendiente <= 0:
+                                return   # trozo terminado: el "with" cierra la conexión
+            finally:
+                with self.candado:
+                    self.activas -= 1
+
+    def _guardar_estado(self) -> None:
+        with self.candado:
+            datos = {
+                "url": self.url,
+                "total": self.total,
+                "validadores": self.validadores,
+                "segmentos": [[s.inicio, s.fin, s.hecho] for s in self.segmentos],
+            }
+        ruta = _estado(self.destino)
+        temporal = ruta.with_name(ruta.name + ".tmp")
+        temporal.write_text(json.dumps(datos), encoding="utf-8")
+        os.replace(temporal, ruta)   # renombrado atómico: nunca queda un estado a medias
+
+
+# --------------------------------------------------------------------------------------
+# Una sola conexión (servidores que no admiten trozos o no dicen el tamaño)
+# --------------------------------------------------------------------------------------
+
+def _una_conexion(respuesta, carpeta: Path, al_progresar: CallbackArchivo,
+                  destino: Path | None = None) -> Path:
+    """Baja el archivo de principio a fin por una conexión. No se puede reanudar: si se
+    corta o se cancela, se borra el ".part" (no serviría para continuar)."""
+    if destino is None:
+        destino = _sin_repetir(carpeta / nombre_de_archivo(respuesta))
+    temporal = _parte(destino)
+    total = _tamano(respuesta)
     descargado = 0
     ultimo_aviso, bytes_desde_aviso = time.monotonic(), 0
 
     try:
         with respuesta, open(temporal, "wb") as salida:
-            al_progresar(destino.name, 0.0 if total else None, None)
+            al_progresar(destino.name, 0, total, None, 1)
             while bloque := respuesta.read(TAMANO_BLOQUE):
                 salida.write(bloque)
                 descargado += len(bloque)
@@ -70,8 +405,7 @@ def guardar(respuesta, carpeta: Path, al_progresar: Callable[[str, float | None,
                 ahora = time.monotonic()
                 if ahora - ultimo_aviso >= AVISAR_CADA:
                     velocidad = bytes_desde_aviso / (ahora - ultimo_aviso)
-                    porcentaje = descargado * 100 / total if total else None
-                    al_progresar(destino.name, porcentaje, velocidad)
+                    al_progresar(destino.name, descargado, total, velocidad, 1)
                     ultimo_aviso, bytes_desde_aviso = ahora, 0
 
         if total and descargado < total:
@@ -83,6 +417,10 @@ def guardar(respuesta, carpeta: Path, al_progresar: Callable[[str, float | None,
     temporal.replace(destino)  # ".part" -> nombre definitivo
     return destino
 
+
+# --------------------------------------------------------------------------------------
+# Utilidades
+# --------------------------------------------------------------------------------------
 
 def nombre_de_archivo(respuesta) -> str:
     """Decide el nombre del archivo, de mejor a peor fuente:
@@ -106,10 +444,49 @@ def nombre_de_archivo(respuesta) -> str:
     return sanitize_filename(nombre or "descarga") or "descarga"
 
 
+def _tamano(respuesta) -> int | None:
+    longitud = respuesta.headers.get("Content-Length")
+    return int(longitud) if longitud and longitud.isdigit() and int(longitud) > 0 else None
+
+
+def _validadores(respuesta) -> dict:
+    """Lo que identifica ESTA versión del archivo en el servidor.
+
+    - ETag: una "huella" que el servidor da al archivo; cambia si el archivo cambia.
+      Las que empiezan por W/ son "débiles" y no valen para pedir trozos.
+    - Last-Modified: la fecha de la última modificación.
+    """
+    etag = respuesta.headers.get("ETag")
+    fecha = respuesta.headers.get("Last-Modified")
+    fuerte = etag if etag and not etag.startswith("W/") else None
+    return {"etag": etag, "fecha": fecha, "if_range": fuerte or fecha}
+
+
+def _parte(destino: Path) -> Path:
+    return destino.with_name(destino.name + SUFIJO_PARTE)
+
+
+def _estado(destino: Path) -> Path:
+    return destino.with_name(destino.name + SUFIJO_ESTADO)
+
+
+def _leer_estado(ruta: Path) -> dict:
+    try:
+        return json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _borrar_parcial(destino: Path) -> None:
+    for ruta in (_parte(destino), _estado(destino)):
+        try:
+            ruta.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _sin_repetir(ruta: Path) -> Path:
     """Si "manual.pdf" ya existe (o se está descargando), prueba "manual (1).pdf", etc."""
-    candidata, n = ruta, 1
-    while candidata.exists() or candidata.with_name(candidata.name + ".part").exists():
-        candidata = ruta.with_name(f"{ruta.stem} ({n}){ruta.suffix}")
-        n += 1
-    return candidata
+    for candidata in _candidatas(ruta):
+        if not candidata.exists() and not _parte(candidata).exists():
+            return candidata
