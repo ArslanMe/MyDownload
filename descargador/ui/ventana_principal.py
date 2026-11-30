@@ -12,6 +12,8 @@ Flujo de una descarga:
 
 La lista completa se guarda en disco (historial.py) y se recupera al abrir.
 """
+import math
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QThread, QTimer, QUrl
@@ -45,9 +47,12 @@ from descargador.motor.descarga import (
     Formato,
     Progreso,
     buscar_formato,
+    es_error_definitivo,
     formatear_velocidad,
 )
 from descargador.motor import archivo
+from descargador.motor.limitador import LIMITADOR
+from descargador.ui.opciones import DialogoOpciones, ValoresOpciones
 from descargador.motor.listas import Lista, carpeta_para_lista, tipo_enlace
 from descargador.ui.capturador import PanelCapturador
 from descargador.ui.hilo_actualizacion import HiloActualizacion
@@ -65,6 +70,10 @@ AJUSTE_FORMATO = "descarga/formato"
 AJUSTE_CARPETA = "descarga/carpeta"
 AJUSTE_SIMULTANEAS = "descarga/simultaneas"
 AJUSTE_CONEXIONES = "descarga/conexiones"
+AJUSTE_REINTENTOS = "reintentos/maximo"
+AJUSTE_ESPERA = "reintentos/espera"
+AJUSTE_LIMITAR = "limitador/activo"
+AJUSTE_LIMITE_KB = "limitador/kb_por_segundo"
 SIMULTANEAS_POR_DEFECTO = 3
 
 # Cada celda de Qt puede guardar datos "invisibles" además del texto, en distintos
@@ -111,6 +120,15 @@ class VentanaPrincipal(QMainWindow):
         # está en cada momento (celda.row()), aunque se quiten filas por encima.
         self.celdas: dict[int, QTableWidgetItem] = {}
         self.cerrando = False
+        # Descargas esperando su reintento automático {id: momento en que toca}. El
+        # momento se mide con time.monotonic() (un reloj que nunca va hacia atrás).
+        self.reintentar_en: dict[int, float] = {}
+        # Un reloj que hace "tic" cada segundo para la cuenta atrás de los reintentos.
+        # (Un único temporizador para todas: más sencillo que uno por descarga.)
+        self.reloj_reintentos = QTimer(self)
+        self.reloj_reintentos.setInterval(1000)
+        self.reloj_reintentos.timeout.connect(self._revisar_reintentos)
+        self.reloj_reintentos.start()
 
         # Guardado "con retardo" (debounce): cuando algo cambia no guardamos al instante,
         # sino 1 s después. Si en ese segundo cambian 50 cosas (p. ej. al añadir una
@@ -210,9 +228,12 @@ class VentanaPrincipal(QMainWindow):
         # temporales de showMessage() aparecen a la izquierda y no las tapan.
         self.etiqueta_carpeta = QLabel()
         self.statusBar().addPermanentWidget(self.etiqueta_carpeta)
+        self.etiqueta_limite = QLabel()
+        self.statusBar().addPermanentWidget(self.etiqueta_limite)
         self.etiqueta_version = QLabel(f"yt-dlp {version_yt_dlp}")
         self.statusBar().addPermanentWidget(self.etiqueta_version)
         self._mostrar_carpeta()
+        self._aplicar_limite()
 
         self._cargar_historial()
 
@@ -268,6 +289,15 @@ class VentanaPrincipal(QMainWindow):
         self.accion_abrir_carpeta = QAction(icono(QStyle.SP_DirOpenIcon), "Abrir carpeta", self)
         self.accion_abrir_carpeta.triggered.connect(self.abrir_carpeta)
 
+        # Acción "conmutable" (checkable): se queda pulsada o no, como un interruptor.
+        self.accion_limitar = QAction(icono(QStyle.SP_MediaSeekBackward), "Limitar velocidad", self)
+        self.accion_limitar.setCheckable(True)
+        self.accion_limitar.setChecked(self.ajustes.value(AJUSTE_LIMITAR, False, type=bool))
+        self.accion_limitar.toggled.connect(self.al_conmutar_limite)
+
+        self.accion_opciones = QAction(icono(QStyle.SP_FileDialogDetailedView), "Opciones…", self)
+        self.accion_opciones.triggered.connect(self.abrir_opciones)
+
         barra = self.addToolBar("Acciones")
         barra.setMovable(False)
         barra.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)  # icono + texto
@@ -283,6 +313,9 @@ class VentanaPrincipal(QMainWindow):
         barra.addWidget(self.selector_simultaneas)
         barra.addWidget(QLabel("  Conexiones: "))
         barra.addWidget(self.selector_conexiones)
+        barra.addSeparator()
+        barra.addAction(self.accion_limitar)
+        barra.addAction(self.accion_opciones)
 
         # Menú del botón derecho en la tabla: con ActionsContextMenu, Qt construye el
         # menú solo, a partir de las acciones que le añadimos al widget.
@@ -340,6 +373,8 @@ class VentanaPrincipal(QMainWindow):
             if d.estado not in REINTENTABLES or id_descarga in self.hilos:
                 continue
             d.mensaje = ""
+            d.reintentos = 0                       # a mano: el contador vuelve a empezar
+            self.reintentar_en.pop(id_descarga, None)
             self._cambiar_estado(id_descarga, "en_cola")
             barra: QProgressBar = self.tabla.cellWidget(self._fila_de(id_descarga), COL_PROGRESO)
             barra.setValue(0)
@@ -348,9 +383,10 @@ class VentanaPrincipal(QMainWindow):
 
     def cancelar_seleccion(self) -> None:
         for id_descarga in self._ids_seleccionados():
-            if id_descarga in self.cola:
-                # Aún no había empezado: basta con sacarla de la cola.
-                del self.cola[id_descarga]
+            if id_descarga in self.cola or id_descarga in self.reintentar_en:
+                # Aún no había empezado (o esperaba su reintento): basta con sacarla.
+                self.cola.pop(id_descarga, None)
+                self.reintentar_en.pop(id_descarga, None)
                 self._cambiar_estado(id_descarga, "cancelada")
                 continue
             hilo = self.hilos.get(id_descarga)
@@ -366,6 +402,7 @@ class VentanaPrincipal(QMainWindow):
                 # En cola o ya terminada: la quitamos al momento.
                 # pop(clave, None) = sácala si está; si no está, no pasa nada.
                 self.cola.pop(id_descarga, None)
+                self.reintentar_en.pop(id_descarga, None)
                 self._quitar_fila(id_descarga)
             else:
                 # Sigue corriendo: no podemos quitar la fila aún (el hilo seguiría
@@ -556,14 +593,90 @@ class VentanaPrincipal(QMainWindow):
     def al_completar(self, id_descarga: int) -> None:
         if self._fila_de(id_descarga) is None:
             return
+        self.descargas[id_descarga].reintentos = 0
         self._cambiar_estado(id_descarga, "completada")
 
     def al_fallar(self, id_descarga: int, mensaje: str) -> None:
         if self._fila_de(id_descarga) is None or self.cerrando:
             return  # al cerrar, closeEvent ya las ha marcado como "detenida"
-        cancelada = mensaje == "Cancelada"
-        self.descargas[id_descarga].mensaje = "" if cancelada else mensaje
-        self._cambiar_estado(id_descarga, "cancelada" if cancelada else "error")
+        d = self.descargas[id_descarga]
+        if mensaje == "Cancelada":
+            d.mensaje = ""
+            self._cambiar_estado(id_descarga, "cancelada")
+            return
+        d.mensaje = mensaje
+        maximo = self.ajustes.value(AJUSTE_REINTENTOS, 3, type=int)
+        if (d.reintentos < maximo and not es_error_definitivo(mensaje)
+                and id_descarga not in self.quitar_al_terminar):
+            # Error pasajero: la programamos para dentro de un rato. Al reintentar se
+            # reanuda (si el servidor lo permite), así que no se pierde lo ya bajado.
+            d.reintentos += 1
+            espera = self.ajustes.value(AJUSTE_ESPERA, 30, type=int)
+            self.reintentar_en[id_descarga] = time.monotonic() + espera
+            self._cambiar_estado(id_descarga, "esperando")
+            self._revisar_reintentos()   # pinta ya la cuenta atrás
+        else:
+            self._cambiar_estado(id_descarga, "error")
+
+    def _revisar_reintentos(self) -> None:
+        """Cada segundo: actualiza la cuenta atrás y pasa a la cola las que ya tocan."""
+        if not self.reintentar_en:
+            return
+        ahora = time.monotonic()
+        maximo = self.ajustes.value(AJUSTE_REINTENTOS, 3, type=int)
+        for id_descarga, momento in list(self.reintentar_en.items()):
+            d = self.descargas.get(id_descarga)
+            if d is None or d.estado != "esperando":
+                del self.reintentar_en[id_descarga]   # la quitaron o cambió de estado
+                continue
+            if id_descarga in self.hilos:
+                continue  # su hilo anterior aún está terminando: esperamos al siguiente tic
+            quedan = momento - ahora
+            if quedan <= 0:
+                del self.reintentar_en[id_descarga]
+                self._cambiar_estado(id_descarga, "en_cola")
+                self.cola[id_descarga] = d
+            else:
+                # math.ceil redondea hacia arriba: 0,3 s pendientes se muestran como "1 s".
+                self._poner_estado(id_descarga,
+                                   f"Reintento {d.reintentos}/{maximo} en {math.ceil(quedan)} s")
+        self._arrancar_siguientes()
+
+    # ---- Opciones y limitador ----
+
+    def abrir_opciones(self) -> None:
+        actuales = ValoresOpciones(
+            self.ajustes.value(AJUSTE_REINTENTOS, 3, type=int),
+            self.ajustes.value(AJUSTE_ESPERA, 30, type=int),
+            self.accion_limitar.isChecked(),
+            self.ajustes.value(AJUSTE_LIMITE_KB, 1024, type=int))
+        dialogo = DialogoOpciones(actuales, self)
+        if dialogo.exec() != DialogoOpciones.Accepted:
+            return
+        nuevos = dialogo.valores()
+        self.ajustes.setValue(AJUSTE_REINTENTOS, nuevos.reintentos)
+        self.ajustes.setValue(AJUSTE_ESPERA, nuevos.espera)
+        self.ajustes.setValue(AJUSTE_LIMITE_KB, nuevos.limite_kb)
+        self.accion_limitar.setChecked(nuevos.limitar)   # dispara al_conmutar_limite si cambia
+        self._aplicar_limite()
+
+    def al_conmutar_limite(self, activo: bool) -> None:
+        self.ajustes.setValue(AJUSTE_LIMITAR, activo)
+        self._aplicar_limite()
+
+    def _aplicar_limite(self) -> None:
+        """Pasa el límite al limitador del motor. Se nota al momento, también en las
+        descargas que ya están en marcha: todas consultan el mismo LIMITADOR."""
+        kb = self.ajustes.value(AJUSTE_LIMITE_KB, 1024, type=int)
+        if self.accion_limitar.isChecked():
+            LIMITADOR.velocidad = kb * 1024
+            self.etiqueta_limite.setText(f"Límite: {formatear_velocidad(kb * 1024)}")
+        else:
+            LIMITADOR.velocidad = 0
+            self.etiqueta_limite.setText("")
+        self.accion_limitar.setToolTip(
+            f"Limitar todas las descargas juntas a {formatear_velocidad(kb * 1024)} "
+            "(se cambia en Opciones)")
 
     def al_terminar_hilo(self, id_descarga: int) -> None:
         hilo = self.hilos.pop(id_descarga)
@@ -579,11 +692,12 @@ class VentanaPrincipal(QMainWindow):
         """Qt llama a este método al cerrar la ventana. Si hay descargas en curso o en
         cola, preguntamos; si el usuario acepta, las detenemos (quedarán guardadas como
         "Detenida" para seguir otro día) y esperamos a que paren los hilos."""
-        if self.hilos or self.cola:
+        if self.hilos or self.cola or self.reintentar_en:
+            en_cola = len(self.cola) + len(self.reintentar_en)
             respuesta = QMessageBox.question(
                 self,
                 "Descargas pendientes",
-                f"Hay {len(self.hilos)} descarga(s) en curso y {len(self.cola)} en cola.\n"
+                f"Hay {len(self.hilos)} descarga(s) en curso y {en_cola} esperando.\n"
                 "Se detendrán y podrás seguir con «Reintentar» la próxima vez.\n\n¿Salir?",
             )
             if respuesta != QMessageBox.Yes:
@@ -591,7 +705,7 @@ class VentanaPrincipal(QMainWindow):
                 return
 
         self.cerrando = True
-        for id_descarga in [*self.cola, *self.hilos]:
+        for id_descarga in [*self.cola, *self.hilos, *self.reintentar_en]:
             if id_descarga not in self.quitar_al_terminar:
                 self.descargas[id_descarga].estado = "detenida"
         self.cola.clear()                # que no arranque nada más
@@ -731,7 +845,8 @@ class VentanaPrincipal(QMainWindow):
         Un botón gris que no hace nada es más claro que uno que falla al pulsarlo."""
         ids = self._ids_seleccionados()
         cancelables = [i for i in ids
-                       if i in self.cola or (i in self.hilos and not self.hilos[i].cancelando)]
+                       if i in self.cola or i in self.reintentar_en
+                       or (i in self.hilos and not self.hilos[i].cancelando)]
         reintentables = [i for i in ids
                          if self.descargas[i].estado in REINTENTABLES and i not in self.hilos]
         self.accion_reintentar.setEnabled(bool(reintentables))

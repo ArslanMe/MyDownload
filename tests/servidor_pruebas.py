@@ -6,6 +6,8 @@ Rutas:  /archivo/<bytes>?opciones
     sin_rangos=1      ignora Range y no anuncia "Accept-Ranges" (servidor antiguo)
     cortes=P          en cada bloque enviado, probabilidad P de cortar la conexión
     version=K         contenido y ETag distintos para cada K (simula un archivo que cambia)
+    fallar_primeras=N las N primeras peticiones a esta ruta responden 500 (servidor caído
+                      un rato: sirve para probar los reintentos automáticos)
 
 El contenido es "aleatorio" pero repetible (misma ruta y versión -> mismos bytes), así
 las pruebas pueden comparar el archivo descargado con el original.
@@ -42,6 +44,7 @@ class ServidorPruebas(ThreadingHTTPServer):
         self.max_simultaneas = 0
         self.rechazadas = 0
         self.peticiones_con_rango = 0
+        self.peticiones_por_ruta: dict[str, int] = {}
 
     @property
     def base(self) -> str:
@@ -76,6 +79,13 @@ class _Manejador(BaseHTTPRequestHandler):
         datos = contenido(tamano, version)
         etag = f'"v{version}-{huella(datos)[:12]}"'
         sin_rangos = opciones.get("sin_rangos") == "1"
+
+        with servidor.candado:
+            n = servidor.peticiones_por_ruta.get(self.path, 0) + 1
+            servidor.peticiones_por_ruta[self.path] = n
+        if n <= int(opciones.get("fallar_primeras", 0)):
+            self.send_error(500, "Fallo provocado")
+            return
 
         with servidor.candado:
             limite = int(opciones.get("max_conexiones", 0))

@@ -20,6 +20,8 @@ Pega un enlace y el programa decide cómo bajarlo:
   - Botón derecho: marcar, desmarcar, copiar enlaces (Ctrl+C) y quitar (Supr).
 - **Varias conexiones por descarga** (archivos normales): si el servidor lo permite, el archivo se baja en trozos por varias conexiones a la vez (8 por defecto, ajustable de 1 a 16 en la barra). En servidores que limitan la velocidad de cada conexión, va varias veces más rápido.
 - **Reanudar**: una descarga cancelada, cortada o interrumpida al cerrar el programa sigue **por donde iba** con *Reintentar*, sin volver a bajar lo que ya tenía. Antes de continuar se comprueba que el archivo del servidor no ha cambiado; si cambió, empieza de cero.
+- **Reintentos automáticos**: si una descarga falla por un corte o un error del servidor, se reintenta sola tras una cuenta atrás (3 veces, cada 30 s, por defecto), siguiendo por donde iba. Los errores que no se arreglan solos (enlace inexistente, vídeo privado…) no se reintentan.
+- **Limitador de velocidad**: el botón *Limitar velocidad* frena todas las descargas juntas (archivos y vídeos) a la velocidad elegida en *Opciones*, para seguir navegando o en videollamadas mientras descargas. Se aplica al momento, también a las descargas en marcha.
 - **Calidad**: mejor calidad, 1080p, 720p, 480p, 360p o solo audio (MP3).
 - **Cola de descargas**: eliges cuántas descargas van a la vez (1–10); las demás esperan "En cola".
 - **Cancelar, quitar y reintentar**: con la barra de herramientas o el botón derecho del ratón. Las descargas canceladas no dejan archivos a medias.
@@ -105,6 +107,7 @@ descargador/
 │   ├── descarga.py            Decide el motor (yt-dlp o HTTP) y define las calidades
 │   ├── archivo.py             Descargador HTTP propio: varias conexiones y reanudación
 │   ├── segmentos.py           Planificador: qué trozo del archivo baja cada conexión
+│   ├── limitador.py           Limitador de velocidad global ("cubo de fichas")
 │   ├── listas.py              Lee listas de reproducción y canales
 │   ├── capturador.py          Busca enlaces en una página y comprueba tamaño/disponibilidad
 │   └── actualizador.py        Actualización automática de yt-dlp
@@ -112,6 +115,7 @@ descargador/
     ├── ventana_principal.py   Ventana, pestañas, tabla de descargas, cola y acciones
     ├── capturador.py          Pestaña "Capturador de enlaces"
     ├── vistas.py              Panel "Vistas" (filtros por tipo, servidor y disponibilidad)
+    ├── opciones.py            Diálogo "Opciones" (reintentos y limitador)
     ├── hilo_capturador.py     Analiza y comprueba enlaces en segundo plano (en paralelo)
     ├── hilo_descarga.py       Cada descarga corre en su propio hilo
     ├── hilo_analisis.py       Lee listas en segundo plano
@@ -122,7 +126,7 @@ descargador/
 
 | Qué | Dónde |
 |---|---|
-| Preferencias (calidad, carpeta, descargas a la vez, vigilar portapapeles) | Registro de Windows: `HKEY_CURRENT_USER\Software\Descargador` |
+| Preferencias (calidad, carpeta, descargas a la vez, conexiones, reintentos, límite de velocidad, vigilar portapapeles) | Registro de Windows: `HKEY_CURRENT_USER\Software\Descargador` |
 | Lista de descargas | `%LOCALAPPDATA%\Descargador\descargas.json` |
 | Versiones nuevas de yt-dlp | `%LOCALAPPDATA%\Descargador\yt-dlp\` |
 | Registro de avisos y errores (solo el .exe) | `%LOCALAPPDATA%\Descargador\registro.txt` |

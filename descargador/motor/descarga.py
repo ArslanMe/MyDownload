@@ -9,6 +9,7 @@ de "cómo se ve" (interfaz) hace el código más fácil de entender y de probar:
 motor se puede usar y probar desde un script, sin abrir ninguna ventana.
 La interfaz se entera del progreso a través de una función "callback" que le pasamos.
 """
+import re
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -18,6 +19,7 @@ from yt_dlp import YoutubeDL
 from yt_dlp.extractor import gen_extractor_classes
 
 from descargador.motor import archivo
+from descargador.motor.limitador import LIMITADOR
 
 
 @dataclass
@@ -123,6 +125,21 @@ def descargar(url: str, carpeta: Path, formato: Formato,
         raise
 
 
+# Errores que NO se arreglan reintentando: el enlace no existe, no tenemos permiso, el
+# vídeo es privado o se ha borrado... Reintentar solo haría perder el tiempo.
+# (?i) = sin distinguir mayúsculas. 408 (tiempo agotado) y 429 (demasiadas peticiones)
+# sí son temporales, por eso la expresión los excluye.
+_DEFINITIVOS = re.compile(
+    r"(?i)HTTP Error 4(?!08|29)\d\d|página web sin vídeo|Unsupported URL|Video unavailable"
+    r"|Private video|video is private|has been removed|no longer available|Ya existe")
+
+
+def es_error_definitivo(mensaje: str) -> bool:
+    """¿Es un error que no se arregla solo? Los demás (cortes, servidor caído, tiempo
+    agotado, error 5xx...) suelen ser pasajeros y merece la pena reintentarlos."""
+    return bool(_DEFINITIVOS.search(mensaje))
+
+
 @cache  # el resultado se calcula una vez y se recuerda en las siguientes llamadas
 def _extractores_de_sitios() -> list:
     """yt-dlp trae ~1800 "extractores", uno por web (YouTube, Vimeo, TikTok...).
@@ -168,12 +185,23 @@ def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
     # estado "downloading": si un vídeo ya estaba descargado de antes, yt-dlp solo manda
     # "finished" y nunca lo apuntamos, así que jamás borraremos algo que ya tenías.
     archivos_temporales: set[Path] = set()
+    # Bytes ya contados por el limitador, por archivo (vídeo y audio van por separado).
+    contados: dict[str, int] = {}
 
     def hook(d: dict) -> None:
         if d["status"] == "downloading":
             for clave in ("tmpfilename", "filename"):
                 if d.get(clave):
                     archivos_temporales.add(Path(d[clave]))
+            # Limitador de velocidad: yt-dlp no conoce nuestro "cubo de fichas", pero
+            # este hook se ejecuta en SU hilo de descarga tras cada bloque. Si aquí
+            # esperamos, yt-dlp espera: así frenamos también los vídeos.
+            clave = d.get("tmpfilename") or d.get("filename") or ""
+            bajados = d.get("downloaded_bytes") or 0
+            nuevos = bajados - contados.get(clave, 0)
+            contados[clave] = bajados
+            if nuevos > 0:
+                LIMITADOR.consumir(nuevos)
         progreso = _traducir(d)
         if progreso is not None:
             al_progresar(progreso)
@@ -188,6 +216,11 @@ def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
         "quiet": True,        # que yt-dlp no escriba en la consola...
         "noprogress": True,   # ...ni su propia barra de progreso: ya tenemos la nuestra
     }
+    if LIMITADOR.velocidad > 0:
+        # Con límite, bloques pequeños y fijos: yt-dlp los agranda solo hasta varios MB,
+        # y el freno del hook llegaría "a golpes" (4 MB, espera de 4 s, 4 MB...).
+        opciones["buffersize"] = LIMITADOR.bloque_recomendado(1024 * 1024)
+        opciones["noresizebuffer"] = True
     if formato.solo_audio:
         # Los "postprocesadores" son pasos que yt-dlp ejecuta DESPUÉS de bajar el archivo,
         # usando FFmpeg. Aquí: convertir a MP3 y escribir título/artista en el archivo.
