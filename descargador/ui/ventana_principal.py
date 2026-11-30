@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
     QHeaderView,
+    QLabel,
     QLineEdit,
     QMainWindow,
     QMessageBox,
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from descargador.config import CARPETA_DESCARGAS
 from descargador.motor.descarga import Progreso, formatear_velocidad
+from descargador.ui.hilo_actualizacion import HiloActualizacion
 from descargador.ui.hilo_descarga import HiloDescarga
 
 # Columnas de la tabla. Guardamos los índices en constantes para no usar "números mágicos".
@@ -31,7 +33,7 @@ COL_NOMBRE, COL_PROGRESO, COL_VELOCIDAD, COL_ESTADO = range(len(COLUMNAS))
 class VentanaPrincipal(QMainWindow):
     """QMainWindow ya trae barra de menús, barra de estado y un 'widget central'."""
 
-    def __init__(self) -> None:
+    def __init__(self, version_yt_dlp: str) -> None:
         super().__init__()
         self.setWindowTitle("Descargador")
         self.resize(800, 450)
@@ -74,6 +76,21 @@ class VentanaPrincipal(QMainWindow):
 
         self.statusBar().showMessage("Listo")
 
+        # Etiqueta "permanente" a la derecha de la barra de estado: los mensajes
+        # temporales de showMessage() aparecen a la izquierda y no la tapan.
+        self.etiqueta_version = QLabel(f"yt-dlp {version_yt_dlp}")
+        self.statusBar().addPermanentWidget(self.etiqueta_version)
+
+        # Buscamos actualizaciones de yt-dlp en segundo plano nada más abrir.
+        self.hilo_actualizacion = HiloActualizacion(version_yt_dlp)
+        self.hilo_actualizacion.actualizado.connect(self.al_actualizar_yt_dlp)
+        self.hilo_actualizacion.al_dia.connect(
+            lambda: self.statusBar().showMessage("yt-dlp está al día", 5000))
+        self.hilo_actualizacion.fallido.connect(
+            lambda error: self.statusBar().showMessage(
+                f"No se pudo buscar actualizaciones de yt-dlp: {error}", 8000))
+        self.hilo_actualizacion.start()
+
         # 3) Conectamos señales -> slots: "cuando pase X, llama a esta función".
         self.boton_descargar.clicked.connect(self.al_pulsar_descargar)
         self.campo_url.returnPressed.connect(self.al_pulsar_descargar)  # Enter también sirve
@@ -102,6 +119,13 @@ class VentanaPrincipal(QMainWindow):
         self.statusBar().showMessage(f"Guardando en {CARPETA_DESCARGAS}", 5000)
 
     # ---- Slots: se ejecutan en el hilo principal, así que AQUÍ sí podemos tocar la tabla ----
+
+    def al_actualizar_yt_dlp(self, version: str) -> None:
+        # La versión en uso no cambia hasta reiniciar (ver actualizador.py), así que
+        # lo decimos claramente en vez de fingir que ya está aplicada.
+        self.etiqueta_version.setText(f"{self.etiqueta_version.text()} → {version} al reiniciar")
+        self.statusBar().showMessage(
+            f"yt-dlp {version} descargado. Se usará la próxima vez que abras el programa.", 10000)
 
     def al_progresar(self, fila: int, p: Progreso) -> None:
         if p.titulo:
@@ -159,6 +183,13 @@ class VentanaPrincipal(QMainWindow):
                 hilo.cancelar()
             for hilo in list(self.hilos.values()):
                 hilo.wait()      # bloquea hasta que el hilo termina
+
+        # El hilo de actualización no se puede cancelar a mitad de una descarga de red.
+        # Le damos 3 s; si sigue, lo cortamos. No pasa nada: descarga a un ".part" que
+        # nunca se usa, y activar() lo borra en el próximo arranque.
+        if not self.hilo_actualizacion.wait(3000):
+            self.hilo_actualizacion.terminate()
+            self.hilo_actualizacion.wait()
         evento.accept()
 
     def agregar_fila(self, nombre: str) -> int:
