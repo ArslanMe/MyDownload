@@ -13,6 +13,7 @@ Pega un enlace y el programa decide cómo bajarlo:
 
 ## Funciones
 
+- **Capturador de enlaces** (pestaña propia, como en JDownloader): pega el enlace de una página y verás todos los archivos y vídeos que contiene, agrupados en un paquete con su **tipo, tamaño, servidor y disponibilidad** (se comprueban 8 a la vez, sin descargarlos). Marca lo que quieras y pulsa *Añadir marcados a descargas*.
 - **Calidad**: mejor calidad, 1080p, 720p, 480p, 360p o solo audio (MP3).
 - **Cola de descargas**: eliges cuántas descargas van a la vez (1–10); las demás esperan "En cola".
 - **Cancelar, quitar y reintentar**: con la barra de herramientas o el botón derecho del ratón. Las descargas canceladas no dejan archivos a medias.
@@ -55,9 +56,12 @@ descargador/
 │   ├── descarga.py            Decide el motor (yt-dlp o HTTP) y define las calidades
 │   ├── archivo.py             Descargador HTTP propio para archivos normales
 │   ├── listas.py              Lee listas de reproducción y canales
+│   ├── capturador.py          Busca enlaces en una página y comprueba tamaño/disponibilidad
 │   └── actualizador.py        Actualización automática de yt-dlp
 └── ui/                        Interfaz PySide6
-    ├── ventana_principal.py   Ventana, tabla, cola y acciones
+    ├── ventana_principal.py   Ventana, pestañas, tabla de descargas, cola y acciones
+    ├── capturador.py          Pestaña "Capturador de enlaces"
+    ├── hilo_capturador.py     Analiza y comprueba enlaces en segundo plano (en paralelo)
     ├── hilo_descarga.py       Cada descarga corre en su propio hilo
     ├── hilo_analisis.py       Lee listas en segundo plano
     └── hilo_actualizacion.py  Busca actualizaciones de yt-dlp en segundo plano
@@ -73,5 +77,5 @@ descargador/
 
 ## Próximos pasos
 
-- **Capturador de enlaces** (como el de JDownloader): pegar el enlace de una página y ver todos los archivos que contiene, agrupados por tipo y servidor, para elegir cuáles descargar.
+- **Capturador, paso 2**: panel "Vistas" para filtrar por tipo de archivo y por servidor, y captura automática de los enlaces copiados al portapapeles.
 - **Ejecutable `.exe`** con PyInstaller, para usarlo sin abrir la terminal.

@@ -112,7 +112,8 @@ def descargar(url: str, carpeta: Path, formato: Formato,
     except Exception as error:
         if "Unsupported URL" in str(error):
             # Mensaje de yt-dlp poco claro para el usuario: lo traducimos.
-            raise ValueError("Es una página web sin vídeo ni archivo descargable") from error
+            raise ValueError("Es una página web sin vídeo. Para ver los archivos que contiene, "
+                             "usa la pestaña «Capturador de enlaces»") from error
         raise
 
 
@@ -127,6 +128,25 @@ def es_sitio_de_video(url: str) -> bool:
     """¿Conoce yt-dlp esta web? Solo mira el texto del enlace (no se conecta), así
     que es instantáneo: cada extractor comprueba si el enlace encaja con su patrón."""
     return any(e.suitable(url) for e in _extractores_de_sitios())
+
+
+def id_de_video(url: str) -> str | None:
+    """Identificador único de un vídeo, sea cual sea la forma del enlace.
+
+    youtube.com/watch?v=abc, youtu.be/abc y youtube.com/embed/abc son el MISMO vídeo:
+    los tres dan "Youtube:abc". Sirve para no mostrar el mismo vídeo dos veces.
+    """
+    for extractor in _extractores_de_sitios():
+        if extractor.suitable(url):
+            return f"{extractor.ie_key()}:{extractor.get_temp_id(url)}"
+    return None
+
+
+def info_de_video(url: str) -> dict:
+    """Pregunta a yt-dlp por un vídeo SIN descargarlo: título, duración, etc.
+    Lanza una excepción si el vídeo no existe o no está disponible."""
+    with YoutubeDL({"quiet": True, "noplaylist": True, "skip_download": True}) as ydl:
+        return ydl.extract_info(url, download=False)
 
 
 def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
