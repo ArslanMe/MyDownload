@@ -19,7 +19,8 @@ Pega un enlace y el programa decide cómo bajarlo:
   - Puedes pegar **varios enlaces a la vez** (un texto con muchos enlaces): se agrupan en un paquete.
   - Botón derecho: marcar, desmarcar, copiar enlaces (Ctrl+C) y quitar (Supr).
 - **Varias conexiones por descarga** (archivos normales): si el servidor lo permite, el archivo se baja en trozos por varias conexiones a la vez (8 por defecto, ajustable de 1 a 16 en la barra). En servidores que limitan la velocidad de cada conexión, va varias veces más rápido.
-- **Reanudar**: una descarga cancelada, cortada o interrumpida al cerrar el programa sigue **por donde iba** con *Reintentar*, sin volver a bajar lo que ya tenía. Antes de continuar se comprueba que el archivo del servidor no ha cambiado; si cambió, empieza de cero.
+- **Reanudar**: una descarga cancelada, cortada o interrumpida al cerrar el programa sigue **por donde iba** con *Reintentar*, sin volver a bajar lo que ya tenía, **también los vídeos**. Antes de continuar un archivo se comprueba que no ha cambiado en el servidor; si cambió, empieza de cero.
+- **Programador** (*Descargas → Programador…*): empezar a una hora los días elegidos, parar a otra y, al terminar, cerrar el programa, suspender, hibernar o apagar el equipo (con una cuenta atrás de 60 s que se puede cancelar). También "al terminar las descargas actuales, solo esta vez". **Pausar cola** detiene todo sin perder lo bajado.
 - **Reintentos automáticos**: si una descarga falla por un corte o un error del servidor, se reintenta sola tras una cuenta atrás (3 veces, cada 30 s, por defecto), siguiendo por donde iba. Los errores que no se arreglan solos (enlace inexistente, vídeo privado…) no se reintentan.
 - **Limitador de velocidad**: el botón *Limitar velocidad* frena todas las descargas juntas (archivos y vídeos) a la velocidad elegida en *Opciones*, para seguir navegando o en videollamadas mientras descargas. Se aplica al momento, también a las descargas en marcha.
 - **Categorías** a la izquierda, como en IDM: Todas, Sin terminar, Terminadas, Vídeo, Música, Documentos, Programas, Comprimidos, Imágenes y Otros, con su contador.
@@ -107,6 +108,8 @@ descargador/
 ├── autoprueba.py              Comprobación sin ventana (--autoprueba)
 ├── historial.py               Guarda/carga la lista de descargas (JSON)
 ├── categorias.py              Categorías de la lista (Vídeo, Programas, Terminadas…)
+├── programador.py             Qué está programado y cuándo toca empezar o parar
+├── sistema.py                 Apagar, suspender o hibernar Windows
 ├── motor/                     Lógica de descarga, SIN interfaz (se puede usar desde un script)
 │   ├── descarga.py            Decide el motor (yt-dlp o HTTP) y define las calidades
 │   ├── archivo.py             Descargador HTTP propio: varias conexiones y reanudación
@@ -122,6 +125,7 @@ descargador/
     ├── opciones.py            Diálogo "Opciones" (reintentos, limitador, tema y bandeja)
     ├── tema.py                Tema claro/oscuro, siguiendo a Windows
     ├── bandeja.py             Icono en la bandeja del sistema y notificaciones
+    ├── programador.py         Diálogos del programador y de la cuenta atrás
     ├── hilo_capturador.py     Analiza y comprueba enlaces en segundo plano (en paralelo)
     ├── hilo_descarga.py       Cada descarga corre en su propio hilo
     ├── hilo_analisis.py       Lee listas en segundo plano
@@ -132,7 +136,7 @@ descargador/
 
 | Qué | Dónde |
 |---|---|
-| Preferencias (calidad, carpeta, descargas a la vez, conexiones, reintentos, límite de velocidad, tema, bandeja, categoría elegida, vigilar portapapeles) | Registro de Windows: `HKEY_CURRENT_USER\Software\Descargador` |
+| Preferencias (calidad, carpeta, descargas a la vez, conexiones, reintentos, límite de velocidad, tema, bandeja, categoría elegida, programación, cola en pausa, vigilar portapapeles) | Registro de Windows: `HKEY_CURRENT_USER\Software\Descargador` |
 | Lista de descargas | `%LOCALAPPDATA%\Descargador\descargas.json` |
 | Versiones nuevas de yt-dlp | `%LOCALAPPDATA%\Descargador\yt-dlp\` |
 | Registro de avisos y errores (solo el .exe) | `%LOCALAPPDATA%\Descargador\registro.txt` |

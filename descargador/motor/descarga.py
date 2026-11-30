@@ -9,6 +9,8 @@ de "cómo se ve" (interfaz) hace el código más fácil de entender y de probar:
 motor se puede usar y probar desde un script, sin abrir ninguna ventana.
 La interfaz se entera del progreso a través de una función "callback" que le pasamos.
 """
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from functools import cache
@@ -178,21 +180,28 @@ def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
 
     Es la misma lógica que prueba_motor.py, pero convertida en función:
     - ya no usa input() ni print(): quien la llame decide qué hacer con el progreso.
-    - Si algo falla (o el callback lanza una excepción para cancelar), borramos los
-      archivos a medias y dejamos subir la excepción: quien llama decide qué mostrar.
+    - Si algo falla (o el callback lanza una excepción para cancelar), CONSERVAMOS lo
+      bajado: al reintentar, yt-dlp ve el ".part" y pide al servidor solo lo que falta
+      (y una parte ya completa, p. ej. el vídeo sin el audio, ni la vuelve a pedir).
+
+    Para poder borrar esos restos si el usuario quita la descarga de la lista, vamos
+    apuntando sus nombres en un archivo de notas (ver _notas_yt_dlp).
     """
     # Archivos que ESTA descarga ha ido escribiendo. Solo apuntamos los que aparecen con
     # estado "downloading": si un vídeo ya estaba descargado de antes, yt-dlp solo manda
     # "finished" y nunca lo apuntamos, así que jamás borraremos algo que ya tenías.
-    archivos_temporales: set[Path] = set()
+    # Al reanudar empezamos con lo apuntado la vez anterior.
+    notas = _notas_yt_dlp(url, carpeta)
+    archivos_temporales: set[Path] = set(_leer_notas(notas))
     # Bytes ya contados por el limitador, por archivo (vídeo y audio van por separado).
     contados: dict[str, int] = {}
 
     def hook(d: dict) -> None:
         if d["status"] == "downloading":
-            for clave in ("tmpfilename", "filename"):
-                if d.get(clave):
-                    archivos_temporales.add(Path(d[clave]))
+            nuevos_archivos = {Path(d[c]) for c in ("tmpfilename", "filename") if d.get(c)}
+            if not nuevos_archivos <= archivos_temporales:   # "<=" en conjuntos: ¿subconjunto?
+                archivos_temporales.update(nuevos_archivos)
+                _escribir_notas(notas, archivos_temporales)
             # Limitador de velocidad: yt-dlp no conoce nuestro "cubo de fichas", pero
             # este hook se ejecuta en SU hilo de descarga tras cada bloque. Si aquí
             # esperamos, yt-dlp espera: así frenamos también los vídeos.
@@ -231,14 +240,51 @@ def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
     else:
         # Si hubo que unir vídeo y audio (o el vídeo no era MP4), el resultado será MP4.
         opciones["merge_output_format"] = "mp4"
+    with YoutubeDL(opciones) as ydl:
+        ydl.download([url])
+    # Terminado: yt-dlp ya ha borrado sus temporales al unir vídeo y audio. Las notas
+    # ya no hacen falta.
+    notas.unlink(missing_ok=True)
+
+
+def descartar_parcial(url: str, carpeta: Path) -> bool:
+    """Borra lo bajado a medias de `url` en `carpeta`, la bajara quien la bajara (el
+    descargador de archivos o yt-dlp). Se usa al quitar una descarga sin terminar."""
+    borrado = archivo.descartar_parcial(url, carpeta)
+    notas = _notas_yt_dlp(url, carpeta)
+    temporales = _leer_notas(notas)
+    if temporales:
+        _borrar_temporales(set(temporales))
+        borrado = True
+    notas.unlink(missing_ok=True)
+    return borrado
+
+
+def _notas_yt_dlp(url: str, carpeta: Path) -> Path:
+    """Archivo donde apuntamos los temporales de yt-dlp de una descarga.
+
+    El nombre sale de una "huella" del enlace: hashlib.sha1 convierte cualquier texto
+    en 40 caracteres que siempre son los mismos para ese texto. Así, al reintentar o al
+    quitar la descarga, encontramos sus notas sin tener que guardar el nombre en otro
+    sitio. Empieza por "." para que no se confunda con un archivo descargado.
+    """
+    huella = hashlib.sha1(url.encode("utf-8")).hexdigest()[:16]
+    return carpeta / f".descargador-{huella}.temporales"
+
+
+def _leer_notas(notas: Path) -> list[Path]:
     try:
-        with YoutubeDL(opciones) as ydl:
-            ydl.download([url])
-    except BaseException:
-        # "except + raise" sin nombre: limpiamos y relanzamos LA MISMA excepción.
-        # BaseException para que también limpie si la excepción no es un error normal.
-        _borrar_temporales(archivos_temporales)
-        raise
+        return [Path(r) for r in json.loads(notas.read_text(encoding="utf-8"))]
+    except (OSError, ValueError):
+        return []
+
+
+def _escribir_notas(notas: Path, archivos: set[Path]) -> None:
+    try:
+        notas.parent.mkdir(parents=True, exist_ok=True)
+        notas.write_text(json.dumps(sorted(str(a) for a in archivos)), encoding="utf-8")
+    except OSError:
+        pass  # sin notas solo se pierde la limpieza al quitar: no es motivo para fallar
 
 
 def _borrar_temporales(archivos: set[Path]) -> None:

@@ -14,6 +14,7 @@ La lista completa se guarda en disco (historial.py) y se recupera al abrir.
 """
 import math
 import time
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt, QThread, QTimer, QUrl
@@ -44,7 +45,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from descargador import categorias, historial
+from descargador import categorias, historial, programador, sistema
 from descargador.config import CARPETA_DESCARGAS
 from descargador.historial import ESTADOS, REINTENTABLES, Descarga
 from descargador.motor.descarga import (
@@ -52,6 +53,7 @@ from descargador.motor.descarga import (
     Formato,
     Progreso,
     buscar_formato,
+    descartar_parcial,
     es_error_definitivo,
     es_sitio_de_video,
     formatear_velocidad,
@@ -59,6 +61,7 @@ from descargador.motor.descarga import (
 from descargador.motor import archivo
 from descargador.motor.limitador import LIMITADOR
 from descargador.ui.opciones import DialogoOpciones, ValoresOpciones
+from descargador.ui.programador import DialogoCuentaAtras, DialogoProgramador
 from descargador.motor.listas import Lista, carpeta_para_lista, tipo_enlace
 from descargador.ui import tema
 from descargador.ui.bandeja import Bandeja
@@ -87,6 +90,8 @@ AJUSTE_BANDEJA = "bandeja/al_cerrar"
 AJUSTE_AVISAR = "bandeja/avisar"
 AJUSTE_BANDEJA_EXPLICADA = "bandeja/explicada"
 AJUSTE_CATEGORIA = "vista/categoria"
+AJUSTE_PAUSA = "cola/en_pausa"
+AJUSTE_PROGRAMA = "programador/programa"
 SIMULTANEAS_POR_DEFECTO = 3
 
 # Cada celda de Qt puede guardar datos "invisibles" además del texto, en distintos
@@ -109,7 +114,7 @@ class VentanaPrincipal(QMainWindow):
         super().__init__()
         self.setWindowTitle("Descargador")
         self.setWindowIcon(QIcon(str(ICONO)))
-        self.resize(900, 500)
+        self.resize(1100, 560)
 
         # Cada descarga recibe un id único que no cambia nunca (1, 2, 3...).
         # NO usamos el número de fila: al quitar la fila 0, la antigua fila 1 pasa a
@@ -157,6 +162,17 @@ class VentanaPrincipal(QMainWindow):
         self.avisos: dict[str, list[str]] = {"completadas": [], "errores": []}
         self.saliendo = False    # True cuando se sale de verdad (no solo esconder)
         self.bandeja: Bandeja | None = None   # se crea al final, si Windows tiene bandeja
+
+        # Pausar la cola: lo que espera no arranca, y lo que estaba en marcha se detiene
+        # y vuelve al principio de la cola (conservando lo bajado).
+        self.reencolar_al_detenerse: set[int] = set()
+        # Programador: qué hacer cuando terminen todas las descargas ("solo esta vez"),
+        # si en esta tanda ha llegado a arrancar alguna, y si la tanda la empezó el
+        # programador (para que su hora de parada solo detenga lo que él empezó).
+        self.al_terminar_ahora = "nada"
+        self.hubo_trabajo = False
+        self.sesion_programada = False
+        self.ultimo_minuto_revisado = ""
 
         # Guardado "con retardo" (debounce): cuando algo cambia no guardamos al instante,
         # sino 1 s después. Si en ese segundo cambian 50 cosas (p. ej. al añadir una
@@ -272,6 +288,8 @@ class VentanaPrincipal(QMainWindow):
         self.statusBar().addPermanentWidget(self.etiqueta_carpeta)
         self.etiqueta_limite = QLabel()
         self.statusBar().addPermanentWidget(self.etiqueta_limite)
+        self.etiqueta_programa = QLabel()
+        self.statusBar().addPermanentWidget(self.etiqueta_programa)
         self.etiqueta_version = QLabel(f"yt-dlp {version_yt_dlp}")
         self.statusBar().addPermanentWidget(self.etiqueta_version)
         self._mostrar_carpeta()
@@ -280,6 +298,13 @@ class VentanaPrincipal(QMainWindow):
         self._cargar_historial()
         self._refrescar_categorias()
         self._crear_bandeja()
+        self._mostrar_programa()
+
+        # Cada 5 s miramos si es la hora de empezar o de parar lo programado. (Basta con
+        # que cada minuto se mire al menos una vez; ver _revisar_programa.)
+        self.reloj_programa = QTimer(self)
+        self.reloj_programa.timeout.connect(self._revisar_programa)
+        self.reloj_programa.start(5000)
         # Al cambiar de tema, el capturador repinta sus colores (verde/rojo).
         self.gestor_tema.cambiado.connect(self.capturador.repintar_colores)
 
@@ -344,6 +369,32 @@ class VentanaPrincipal(QMainWindow):
         self.accion_opciones = QAction(icono(QStyle.SP_FileDialogDetailedView), "Opciones…", self)
         self.accion_opciones.triggered.connect(self.abrir_opciones)
 
+        self.accion_pausar = QAction(icono(QStyle.SP_MediaPause), "Pausar cola", self)
+        self.accion_pausar.setCheckable(True)
+        self.accion_pausar.setChecked(self.ajustes.value(AJUSTE_PAUSA, False, type=bool))
+        self.accion_pausar.setToolTip("Detener la cola: lo que está en marcha se para (sin "
+                                      "perder lo bajado) y no arranca nada más hasta reanudar")
+        self.accion_pausar.toggled.connect(self.al_pausar_cola)
+
+        self.accion_programador = QAction(icono(QStyle.SP_FileDialogInfoView), "Programador…", self)
+        self.accion_programador.setToolTip("Descargar a una hora y apagar o suspender al terminar")
+        self.accion_programador.triggered.connect(self.abrir_programador)
+
+        # Barra de menús, como en IDM: aquí están TODAS las acciones. Una QAction puede
+        # estar a la vez en un menú, en la barra de herramientas y en el botón derecho.
+        menu = self.menuBar().addMenu("&Archivo")   # "&A": Alt+A abre el menú
+        menu.addAction(self.accion_cambiar_carpeta)
+        menu.addAction(self.accion_abrir_carpeta)
+        menu.addSeparator()
+        menu.addAction("Salir", self.salir)
+        menu = self.menuBar().addMenu("&Descargas")
+        for accion in (self.accion_reintentar, self.accion_cancelar, self.accion_quitar, None,
+                       self.accion_pausar, self.accion_limitar, self.accion_programador):
+            menu.addSeparator() if accion is None else menu.addAction(accion)
+        menu = self.menuBar().addMenu("&Herramientas")
+        menu.addAction(self.accion_opciones)
+
+        # Barra de herramientas: solo lo de uso frecuente, para que quepa entera.
         barra = self.addToolBar("Acciones")
         barra.setMovable(False)
         barra.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)  # icono + texto
@@ -351,7 +402,6 @@ class VentanaPrincipal(QMainWindow):
         barra.addAction(self.accion_cancelar)
         barra.addAction(self.accion_quitar)
         barra.addSeparator()
-        barra.addAction(self.accion_cambiar_carpeta)
         barra.addAction(self.accion_abrir_carpeta)
         barra.addSeparator()
         # Una barra de herramientas también admite widgets normales, no solo acciones.
@@ -360,8 +410,9 @@ class VentanaPrincipal(QMainWindow):
         barra.addWidget(QLabel("  Conexiones: "))
         barra.addWidget(self.selector_conexiones)
         barra.addSeparator()
+        barra.addAction(self.accion_pausar)
         barra.addAction(self.accion_limitar)
-        barra.addAction(self.accion_opciones)
+        barra.addAction(self.accion_programador)
 
         # Menú del botón derecho en la tabla: con ActionsContextMenu, Qt construye el
         # menú solo, a partir de las acciones que le añadimos al widget.
@@ -578,6 +629,9 @@ class VentanaPrincipal(QMainWindow):
         """El corazón de la cola: mientras haya descargas esperando y huecos libres,
         saca la PRIMERA de la cola y la arranca. Se llama al encolar, al terminar un
         hilo, al reintentar y al cambiar el límite."""
+        if self.accion_pausar.isChecked():
+            self._actualizar_acciones()
+            return    # cola en pausa: nada arranca hasta reanudar
         while self.cola and len(self.hilos) < self.selector_simultaneas.value():
             id_descarga = next(iter(self.cola))   # la primera clave = la más antigua
             self._iniciar(id_descarga, self.cola.pop(id_descarga))
@@ -593,6 +647,7 @@ class VentanaPrincipal(QMainWindow):
         hilo.fallido.connect(self.al_fallar)
         hilo.finished.connect(lambda: self.al_terminar_hilo(id_descarga))  # señal de QThread
         self.hilos[id_descarga] = hilo
+        self.hubo_trabajo = True
         hilo.start()  # ¡start(), no run()! start() crea el hilo y él llama a run()
         self._cambiar_estado(id_descarga, "activa")
 
@@ -652,6 +707,13 @@ class VentanaPrincipal(QMainWindow):
         d = self.descargas[id_descarga]
         if mensaje == "Cancelada":
             d.mensaje = ""
+            if id_descarga in self.reencolar_al_detenerse:
+                # La paró "Pausar cola", no el usuario: vuelve al PRINCIPIO de la cola.
+                # {id: d, **cola} crea un dict nuevo con ella delante y el resto detrás.
+                self.reencolar_al_detenerse.discard(id_descarga)
+                self._cambiar_estado(id_descarga, "en_cola")
+                self.cola = {id_descarga: d, **self.cola}
+                return
             self._cambiar_estado(id_descarga, "cancelada")
             return
         d.mensaje = mensaje
@@ -680,17 +742,17 @@ class VentanaPrincipal(QMainWindow):
             if d is None or d.estado != "esperando":
                 del self.reintentar_en[id_descarga]   # la quitaron o cambió de estado
                 continue
-            if id_descarga in self.hilos:
-                continue  # su hilo anterior aún está terminando: esperamos al siguiente tic
             quedan = momento - ahora
-            if quedan <= 0:
+            # Si su hilo anterior aún está terminando, no la movemos todavía (lo haremos
+            # en el siguiente tic), pero la cuenta atrás se pinta igual.
+            if quedan <= 0 and id_descarga not in self.hilos:
                 del self.reintentar_en[id_descarga]
                 self._cambiar_estado(id_descarga, "en_cola")
                 self.cola[id_descarga] = d
             else:
                 # math.ceil redondea hacia arriba: 0,3 s pendientes se muestran como "1 s".
-                self._poner_estado(id_descarga,
-                                   f"Reintento {d.reintentos}/{maximo} en {math.ceil(quedan)} s")
+                self._poner_estado(id_descarga, f"Reintento {d.reintentos}/{maximo} "
+                                                f"en {max(1, math.ceil(quedan))} s")
         self._arrancar_siguientes()
 
     # ---- Opciones y limitador ----
@@ -744,7 +806,109 @@ class VentanaPrincipal(QMainWindow):
             self._quitar_fila(id_descarga)
         if not self.cerrando:
             self._arrancar_siguientes()  # ha quedado un hueco libre
+            self._comprobar_fin()
         self._actualizar_acciones()
+
+    # ---- Pausa, programador y "al terminar" ----
+
+    def al_pausar_cola(self, pausada: bool) -> None:
+        self.ajustes.setValue(AJUSTE_PAUSA, pausada)
+        if pausada:
+            for id_descarga, hilo in self.hilos.items():
+                if not hilo.cancelando:
+                    self.reencolar_al_detenerse.add(id_descarga)
+                    hilo.cancelar()
+                    self._poner_estado(id_descarga, "Deteniendo…")
+        else:
+            self._arrancar_siguientes()
+        self._mostrar_programa()
+
+    def abrir_programador(self) -> None:
+        programa = programador.Programa.de_texto(self.ajustes.value(AJUSTE_PROGRAMA, ""))
+        dialogo = DialogoProgramador(programa, self.al_terminar_ahora, self)
+        if dialogo.exec() != DialogoProgramador.Accepted:
+            return
+        programa, self.al_terminar_ahora = dialogo.resultado()
+        self.ajustes.setValue(AJUSTE_PROGRAMA, programa.a_texto())
+        if programa.activo and not self.hilos:
+            # Hasta la hora de inicio, lo que se añada espera en la cola.
+            self.accion_pausar.setChecked(True)
+        if self.al_terminar_ahora != "nada" and (self.hilos or self.cola):
+            self.hubo_trabajo = True   # ya hay una tanda en marcha: cuenta como trabajo
+        self._mostrar_programa()
+
+    def _revisar_programa(self, ahora: datetime | None = None) -> None:
+        """Cada 5 s: ¿es la hora de empezar o de parar? `ahora` solo se pasa en las
+        pruebas, para simular cualquier hora sin esperar."""
+        ahora = ahora or datetime.now()
+        minuto = ahora.strftime("%Y-%m-%d %H:%M")
+        if minuto == self.ultimo_minuto_revisado:
+            return     # este minuto ya lo hemos atendido (miramos cada 5 s)
+        self.ultimo_minuto_revisado = minuto
+        programa = programador.Programa.de_texto(self.ajustes.value(AJUSTE_PROGRAMA, ""))
+
+        if programador.toca_empezar(programa, ahora):
+            self.sesion_programada = True
+            self.al_terminar_ahora = programa.al_terminar
+            self.hubo_trabajo = False
+            if programa.incluir_detenidas:
+                for id_descarga, d in self.descargas.items():
+                    if d.estado in ("detenida", "error") and id_descarga not in self.hilos:
+                        d.reintentos = 0
+                        self._cambiar_estado(id_descarga, "en_cola")
+                        self.cola[id_descarga] = d
+            self.accion_pausar.setChecked(False)          # reanuda y arranca la cola
+            self._arrancar_siguientes()
+            if self.bandeja is not None:
+                self.bandeja.avisar("Descargas programadas", "Empiezan las descargas programadas.")
+            self._comprobar_fin()                         # por si no había nada que bajar
+        elif self.sesion_programada and programador.toca_parar(programa, ahora):
+            self.sesion_programada = False
+            self.al_terminar_ahora = "nada"     # parar por la hora no es "terminar"
+            self.accion_pausar.setChecked(True)           # detiene y deja todo en la cola
+        self._mostrar_programa()
+
+    def _comprobar_fin(self) -> None:
+        """Si hay algo que hacer "al terminar" y ya no queda nada pendiente, lo hace
+        (tras una cuenta atrás que se puede cancelar)."""
+        if (self.al_terminar_ahora == "nada" or not self.hubo_trabajo or self.hilos
+                or self.cola or self.reintentar_en or self.accion_pausar.isChecked()):
+            return
+        accion = self.al_terminar_ahora
+        self.al_terminar_ahora = "nada"   # "solo esta vez": no se repite
+        self.hubo_trabajo = False
+        self.sesion_programada = False
+        self._mostrar_programa()
+        # singleShot(0): lo hacemos "en cuanto se pueda", fuera de este slot, para que la
+        # tabla termine de actualizarse antes de que aparezca la cuenta atrás.
+        QTimer.singleShot(0, lambda: self._ejecutar_al_terminar(accion))
+
+    def _ejecutar_al_terminar(self, accion: str) -> None:
+        if self.isHidden() and accion != "cerrar":
+            self.mostrar()   # que la cuenta atrás se vea aunque estuviera en la bandeja
+        if DialogoCuentaAtras(accion, 60, self).exec() != DialogoCuentaAtras.Accepted:
+            self.statusBar().showMessage(f"Cancelado: {programador.ACCIONES[accion].lower()}", 8000)
+            return
+        if accion == "cerrar":
+            self.salir()
+            return
+        self._guardar_historial()      # por si el equipo se apaga del todo
+        try:
+            sistema.ejecutar(accion)
+        except (OSError, ValueError) as error:
+            self.statusBar().showMessage(f"No se pudo: {error}", 10000)
+
+    def _mostrar_programa(self) -> None:
+        partes = []
+        if self.accion_pausar.isChecked():
+            partes.append("Cola en pausa")
+        programa = programador.Programa.de_texto(self.ajustes.value(AJUSTE_PROGRAMA, ""))
+        proximo = programador.describir_proximo(programa, datetime.now())
+        if proximo and not self.sesion_programada:
+            partes.append(proximo)
+        if self.al_terminar_ahora != "nada":
+            partes.append(f"Al terminar: {programador.ACCIONES[self.al_terminar_ahora].lower()}")
+        self.etiqueta_programa.setText(" · ".join(partes))
 
     def closeEvent(self, evento: QCloseEvent) -> None:
         """Qt llama a este método al cerrar la ventana. Si hay descargas en curso o en
@@ -791,7 +955,7 @@ class VentanaPrincipal(QMainWindow):
         for id_descarga in self.quitar_al_terminar:
             d = self.descargas.pop(id_descarga, None)
             if d is not None:
-                archivo.descartar_parcial(d.url, Path(d.carpeta))
+                descartar_parcial(d.url, Path(d.carpeta))
         self.temporizador_guardado.stop()
         self._guardar_historial()        # ahora mismo, sin esperar al temporizador
 
@@ -873,7 +1037,7 @@ class VentanaPrincipal(QMainWindow):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             self.bandeja = None     # sin bandeja: cerrar la ventana = salir, como antes
             return
-        self.bandeja = Bandeja(self.windowIcon(), [self.accion_limitar], self)
+        self.bandeja = Bandeja(self.windowIcon(), [self.accion_pausar, self.accion_limitar], self)
         self.bandeja.mostrar_ventana.connect(self.mostrar)
         self.bandeja.salir.connect(self.salir)
         self.bandeja.show()
@@ -1024,7 +1188,7 @@ class VentanaPrincipal(QMainWindow):
         self.tabla.removeRow(fila)
         if d.estado != "completada":
             # Lo bajado a medias (el .part y su estado) ya no se va a reanudar: fuera.
-            archivo.descartar_parcial(d.url, Path(d.carpeta))
+            descartar_parcial(d.url, Path(d.carpeta))
         self.velocidades.pop(id_descarga, None)
         self.temporizador_guardado.start()
         self.temporizador_categorias.start()

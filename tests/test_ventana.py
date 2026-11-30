@@ -216,3 +216,71 @@ def test_tema_oscuro_y_claro(ventana):
     assert QApplication.style().name().lower() == "fusion"
     ventana.gestor_tema.elegir(tema.CLARO)
     assert not tema.es_oscuro()
+
+
+# --------------------------------------------------------------------------------------
+# Pausa de la cola, programador y "al terminar"
+# --------------------------------------------------------------------------------------
+
+from datetime import datetime                         # noqa: E402
+
+from descargador import programador, sistema          # noqa: E402
+from descargador.ui import programador as ui_programador   # noqa: E402
+
+
+def test_pausar_detiene_y_reanudar_sigue(ventana, servidor):
+    id_ = descargar(ventana, f"{servidor.base}/archivo/{4 * MB}?kbps=1024&p=1")
+    esperar(lambda: ventana.descargas[id_].estado == "activa" and id_ in ventana.hilos)
+    time.sleep(0.5)
+    ventana.accion_pausar.setChecked(True)
+    esperar(lambda: not ventana.hilos)
+    assert ventana.descargas[id_].estado == "en_cola" and id_ in ventana.cola
+    # Lo que se añade con la cola en pausa espera.
+    otro = descargar(ventana, f"{servidor.base}/archivo/{MB}?p=2")
+    assert ventana.descargas[otro].estado == "en_cola" and not ventana.hilos
+    ventana.accion_pausar.setChecked(False)
+    esperar(lambda: all(ventana.descargas[i].estado == "completada" for i in (id_, otro)))
+
+
+def test_inicio_programado_reanuda_y_recupera_detenidas(ventana):
+    ventana.accion_pausar.setChecked(True)
+    detenida = ventana._agregar(Descarga(url="https://web.com/x.zip", nombre="x.zip", carpeta=".",
+                                         formato="720p", estado="detenida", directo=True))
+    p = programador.Programa(activo=True, inicio="02:00", al_terminar="suspender")
+    QSettings().setValue(vp.AJUSTE_PROGRAMA, p.a_texto())
+    ventana._revisar_programa(datetime(2026, 11, 30, 2, 0))       # lunes 02:00
+    assert not ventana.accion_pausar.isChecked()
+    assert ventana.sesion_programada
+    assert ventana.descargas[detenida].estado in ("en_cola", "activa")
+    assert ventana.al_terminar_ahora == "suspender"
+    for hilo in list(ventana.hilos.values()):    # no queremos bajar web.com de verdad
+        hilo.cancelar()
+
+
+def test_al_terminar_ejecuta_la_accion_tras_la_cuenta_atras(ventana, servidor, monkeypatch):
+    ejecutadas = []
+    monkeypatch.setattr(sistema, "ejecutar", ejecutadas.append)
+    # La cuenta atrás "termina" sola al instante (en la prueba no esperamos 60 s).
+    monkeypatch.setattr(ui_programador.DialogoCuentaAtras, "exec",
+                        lambda self: ui_programador.DialogoCuentaAtras.Accepted)
+    ventana.al_terminar_ahora = "apagar"
+    id_ = descargar(ventana, f"{servidor.base}/archivo/{MB}?t=1")
+    esperar(lambda: ventana.descargas[id_].estado == "completada")
+    esperar(lambda: ejecutadas, segundos=5)
+    assert ejecutadas == ["apagar"]
+    assert ventana.al_terminar_ahora == "nada"     # solo esta vez
+
+
+def test_cancelar_la_cuenta_atras_no_hace_nada(ventana, servidor, monkeypatch):
+    ejecutadas = []
+    monkeypatch.setattr(sistema, "ejecutar", ejecutadas.append)
+    monkeypatch.setattr(ui_programador.DialogoCuentaAtras, "exec",
+                        lambda self: ui_programador.DialogoCuentaAtras.Rejected)
+    ventana.al_terminar_ahora = "suspender"
+    id_ = descargar(ventana, f"{servidor.base}/archivo/{MB}?t=2")
+    esperar(lambda: ventana.descargas[id_].estado == "completada")
+    fin = time.monotonic() + 1
+    while time.monotonic() < fin:
+        QApplication.processEvents()
+        time.sleep(0.05)
+    assert ejecutadas == []
