@@ -1,0 +1,65 @@
+"""Hilo de descarga: el puente entre el motor (que bloquea) y la ventana (que no debe bloquearse).
+
+¿Por qué hace falta?
+La ventana vive en el "hilo principal", que ejecuta el bucle de eventos (app.exec()).
+Si ese hilo se queda parado dentro de ydl.download(), nadie atiende los clics ni
+repinta la ventana -> Windows dice "No responde". Por eso la descarga va en OTRO hilo.
+
+Regla de Qt: desde un hilo secundario NO se puede tocar la interfaz (ni la tabla,
+ni las barras...). La forma correcta de comunicarse es emitir SEÑALES: Qt las
+entrega en el hilo principal de forma segura (lo hace automáticamente cuando el
+emisor y el receptor viven en hilos distintos).
+"""
+from pathlib import Path
+
+from PySide6.QtCore import QThread, Signal
+
+from descargador.motor.descarga import Progreso, descargar
+
+
+class DescargaCancelada(Exception):
+    """La lanzamos desde el hook para que yt-dlp detenga la descarga."""
+
+
+class HiloDescarga(QThread):
+    # Las señales se declaran a nivel de CLASE, indicando el tipo de cada dato.
+    # El primer int es siempre la fila de la tabla, para saber qué descarga es.
+    progreso = Signal(int, object)   # fila, Progreso   (object = cualquier objeto Python)
+    completado = Signal(int)         # fila
+    fallido = Signal(int, str)       # fila, mensaje de error
+
+    def __init__(self, fila: int, url: str, carpeta: Path) -> None:
+        super().__init__()
+        self.fila = fila
+        self.url = url
+        self.carpeta = carpeta
+        self._cancelar = False
+
+    def cancelar(self) -> None:
+        """Se llama desde el hilo principal. Solo levanta una bandera;
+        el propio hilo la revisa en el siguiente aviso de progreso."""
+        self._cancelar = True
+
+    def run(self) -> None:
+        """Lo que está dentro de run() se ejecuta en el hilo secundario.
+        Ojo: se arranca con hilo.start(), NUNCA llamando a run() directamente."""
+        try:
+            descargar(self.url, self.carpeta, self._al_progresar)
+        except DescargaCancelada:
+            self.fallido.emit(self.fila, "Cancelada")
+        except Exception as error:  # noqa: BLE001 - cualquier fallo debe llegar a la tabla
+            self.fallido.emit(self.fila, _mensaje_corto(error))
+        else:
+            self.completado.emit(self.fila)
+
+    def _al_progresar(self, p: Progreso) -> None:
+        # Este método lo llama yt-dlp, todavía DENTRO del hilo secundario.
+        if self._cancelar:
+            raise DescargaCancelada
+        self.progreso.emit(self.fila, p)
+
+
+def _mensaje_corto(error: Exception) -> str:
+    """yt-dlp añade prefijos como 'ERROR: [youtube] abc123:'; dejamos lo útil."""
+    texto = str(error).replace("ERROR: ", "").strip()
+    return texto.splitlines()[0] if texto else type(error).__name__
