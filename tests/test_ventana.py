@@ -8,6 +8,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # antes de importar Qt
 
 import time
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QItemSelectionModel, QSettings
@@ -331,7 +332,9 @@ def test_abrir_archivo_y_copiar_enlace(ventana, servidor, monkeypatch):
     ventana.tabla.selectRow(ventana._fila_de(id_))
     assert ventana.accion_abrir_archivo.isEnabled()
     ventana.tabla.cellDoubleClicked.emit(ventana._fila_de(id_), 0)   # doble clic
-    assert abiertos == [d.ruta]
+    # Comparamos como rutas, no como texto: Qt devuelve "C:/Users/..." y Windows guarda
+    # "C:\\Users\\...". Path entiende las dos formas y las considera iguales.
+    assert [Path(a) for a in abiertos] == [Path(d.ruta)]
     ventana.accion_copiar_enlace.trigger()
     assert QApplication.clipboard().text() == url
 
