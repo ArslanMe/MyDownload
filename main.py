@@ -1,9 +1,13 @@
 """Punto de entrada: `python main.py` (o Descargador.exe).
 
-Opción para comprobar una instalación sin abrir la ventana:
+Opciones:
     python main.py --autoprueba informe.txt [enlace_de_prueba]
+        comprueba una instalación sin abrir la ventana
+    python main.py --minimizado
+        arranca escondido en la bandeja (lo usa "Iniciar con Windows")
 """
 import sys
+from pathlib import Path
 
 from descargador import entorno
 
@@ -27,18 +31,31 @@ def main() -> int:
     # cargaría antes del paso 0 y la actualización no tendría efecto.
     from PySide6.QtWidgets import QApplication
 
+    from descargador import instalacion
+    from descargador.ui.instancia import InstanciaUnica
     from descargador.ui.ventana_principal import VentanaPrincipal
 
     app = QApplication(sys.argv)                   # 1. Exactamente un QApplication
     # Nombre del programa: QSettings lo usa para saber DÓNDE guardar las preferencias.
     app.setOrganizationName("Descargador")
     app.setApplicationName("Descargador")
+
+    # ¿Ya hay una copia abierta? Le pedimos que se muestre y esta no abre nada más.
+    instancia = InstanciaUnica()
+    if instancia.avisar_a_la_primera():
+        return 0
+    instancia.escuchar()
+    # Si "Iniciar con Windows" apunta a otra carpeta (moviste el portable), lo corregimos.
+    instalacion.reparar_inicio(Path(sys.executable))
+
     # Con el icono en la bandeja, esconder la ventana no debe cerrar el programa (Qt lo
     # cierra por defecto al cerrarse la última ventana). La ventana sale explícitamente
     # con QApplication.quit() cuando el usuario elige "Salir".
     app.setQuitOnLastWindowClosed(False)
     ventana = VentanaPrincipal(version_yt_dlp)     # 2. Creamos la ventana…
-    ventana.show()                                 # 3. …la mostramos…
+    instancia.mostrar_pedido.connect(ventana.mostrar)
+    # 3. …la mostramos (salvo con --minimizado: entonces se queda en la bandeja)…
+    ventana.arrancar(minimizado=instalacion.ARGUMENTO_MINIMIZADO in sys.argv)
     return app.exec()                              # 4. …y entramos en el bucle de eventos
 
 

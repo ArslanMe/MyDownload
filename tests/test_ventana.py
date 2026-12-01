@@ -480,3 +480,52 @@ def test_comprobar_suma_desde_la_lista(ventana, servidor, monkeypatch):
     esperar(lambda: "md5" in dialogo.calculadas)
     assert "NO coincide" in dialogo.resultado.text()
     dialogo.reject()
+
+
+# --------------------------------------------------------------------------------------
+# Arranque escondido e "Iniciar con Windows"
+# --------------------------------------------------------------------------------------
+
+def test_arrancar_minimizado_solo_con_bandeja(con_bandeja, ventana):
+    ventana.arrancar(minimizado=True)
+    assert not ventana.isVisible()                 # solo el icono de la bandeja
+    ventana.arrancar(minimizado=False)
+    assert ventana.isVisible()
+
+
+def test_arrancar_minimizado_sin_bandeja_se_muestra(ventana):
+    if ventana.bandeja is not None:
+        pytest.skip("este Windows tiene bandeja")
+    ventana.arrancar(minimizado=True)
+    assert ventana.isVisible()                     # si no, no habría forma de abrirla
+
+
+def test_opcion_iniciar_con_windows(ventana, monkeypatch):
+    from descargador import instalacion
+    from descargador.ui import opciones
+
+    registro = {"activado": False}
+    monkeypatch.setattr(instalacion, "INICIO_DISPONIBLE", True)
+    monkeypatch.setattr(instalacion, "inicio_con_windows", lambda: registro["activado"])
+    monkeypatch.setattr(instalacion, "poner_inicio_con_windows",
+                        lambda activar, exe: registro.update(activado=activar, exe=exe))
+
+    def aceptar_marcando(dialogo):
+        assert dialogo.iniciar_con_windows.isEnabled()
+        assert not dialogo.iniciar_con_windows.isChecked()
+        dialogo.iniciar_con_windows.setChecked(True)
+        return opciones.DialogoOpciones.Accepted
+    monkeypatch.setattr(opciones.DialogoOpciones, "exec", aceptar_marcando)
+    ventana.abrir_opciones()
+    assert registro["activado"] is True
+
+    # Desde el código fuente la casilla sale desactivada y no se toca el registro.
+    monkeypatch.setattr(instalacion, "INICIO_DISPONIBLE", False)
+    registro["exe"] = None
+
+    def aceptar_sin_tocar(dialogo):
+        assert not dialogo.iniciar_con_windows.isEnabled()
+        return opciones.DialogoOpciones.Accepted
+    monkeypatch.setattr(opciones.DialogoOpciones, "exec", aceptar_sin_tocar)
+    ventana.abrir_opciones()
+    assert registro["exe"] is None

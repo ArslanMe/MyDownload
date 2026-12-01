@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from descargador import __version__, actualizacion_programa
+from descargador import __version__, actualizacion_programa, instalacion
 from descargador.actualizacion_programa import VersionNueva
 from descargador.motor.capturador import formatear_tamano
 
@@ -27,7 +27,8 @@ class HiloBuscarVersion(QThread):
 
     def run(self) -> None:
         try:
-            nueva = actualizacion_programa.buscar_version_nueva()
+            nueva = actualizacion_programa.buscar_version_nueva(
+                instalado=instalacion.es_instalado())
         except Exception as error:  # noqa: BLE001 - sin internet no debe romper nada
             self.fallido.emit(str(error))
         else:
@@ -39,7 +40,7 @@ class HiloBuscarVersion(QThread):
 
 class HiloDescargarVersion(QThread):
     progreso = Signal(int, int)     # bajado, total
-    preparada = Signal(str)         # carpeta con la versión nueva descomprimida
+    preparada = Signal(str)         # el instalador nuevo, o la carpeta con el .zip descomprimido
     fallido = Signal(str)
 
     def __init__(self, nueva: VersionNueva) -> None:
@@ -52,13 +53,14 @@ class HiloDescargarVersion(QThread):
 
     def run(self) -> None:
         try:
-            zip_ = actualizacion_programa.descargar(
+            bajado = actualizacion_programa.descargar(
                 self.nueva, lambda b, t: self.progreso.emit(b, t), lambda: self._cancelar)
-            carpeta = actualizacion_programa.preparar(zip_)
+            # El instalador se usa tal cual; el .zip del portable hay que descomprimirlo.
+            listo = bajado if self.nueva.es_instalador else actualizacion_programa.preparar(bajado)
         except Exception as error:  # noqa: BLE001 - se muestra al usuario
             self.fallido.emit(str(error))
         else:
-            self.preparada.emit(str(carpeta))
+            self.preparada.emit(str(listo))
 
 
 class DialogoVersionNueva(QDialog):

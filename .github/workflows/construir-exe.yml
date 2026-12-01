@@ -4,9 +4,10 @@
 #   - En cada pull request: comprueba que el .exe se sigue pudiendo construir.
 #   - A mano: pestaña "Actions" -> "Construir .exe" -> "Run workflow".
 #   - Al crear una etiqueta "v..." (p. ej. v1.0.0), con "git push" o publicando una
-#     Release desde la página de GitHub: además adjunta el .zip a esa Release.
+#     Release desde la página de GitHub: además adjunta a esa Release el instalador
+#     (Descargador-instalador.exe) y la versión portable (Descargador-windows.zip).
 #
-# El .zip queda en la página de cada ejecución, en "Artifacts".
+# Los dos quedan en la página de cada ejecución, en "Artifacts".
 name: Construir .exe
 
 on:
@@ -45,17 +46,33 @@ jobs:
           # como una variable con ámbito, al estilo de $env:PATH).
           Write-Output "Versión ${version}: correcto"
 
+      # Inno Setup crea el instalador. Los Windows de GitHub a veces lo traen y a veces no:
+      # si no está, lo instalamos con Chocolatey (un "winget" que sí viene de serie).
+      - name: Instalar Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
       - name: Construir y probar el .exe
         shell: pwsh
-        run: .\empaquetar\construir.ps1
+        run: .\empaquetar\construir.ps1 -ExigirInstalador
 
-      - name: Guardar el .zip
+      - name: Probar el instalador (instalar, actualizar y desinstalar)
+        shell: pwsh
+        run: .\empaquetar\probar_instalador.ps1
+
+      - name: Guardar el instalador y el .zip
+        if: always()   # también si algo falló, para poder mirar los registros
         uses: actions/upload-artifact@v4
         with:
           name: Descargador-windows
           path: |
+            dist/Descargador-instalador.exe
             dist/Descargador-windows.zip
-            dist/autoprueba.txt
+            dist/autoprueba*.txt
+            dist/instalador.log
 
       - name: Publicar Release (solo con etiquetas v...)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -65,11 +82,12 @@ jobs:
         # Dos casos:
         #  - La etiqueta se subió con "git push": la Release aún no existe -> la creamos.
         #  - La Release se creó desde la página de GitHub (que crea la etiqueta a la vez):
-        #    ya existe -> solo le subimos el .zip (--clobber: reemplaza si ya estaba).
+        #    ya existe -> solo le subimos los archivos (--clobber: reemplaza si ya estaban).
         run: |
+          $archivos = @("dist/Descargador-instalador.exe", "dist/Descargador-windows.zip")
           gh release view $env:GITHUB_REF_NAME *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:GITHUB_REF_NAME dist/Descargador-windows.zip --clobber
+            gh release upload $env:GITHUB_REF_NAME @archivos --clobber
           } else {
-            gh release create $env:GITHUB_REF_NAME dist/Descargador-windows.zip --generate-notes
+            gh release create $env:GITHUB_REF_NAME @archivos --generate-notes
           }
