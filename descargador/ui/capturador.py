@@ -17,8 +17,8 @@ from typing import Callable
 
 from dataclasses import replace
 
-from PySide6.QtCore import QSettings, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QBrush, QColor, QKeySequence
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -52,6 +52,7 @@ COLUMNAS = [N_("Nombre"), N_("Tipo"), N_("Tamaño"), N_("Servidor"), N_("Disponi
 COL_NOMBRE, COL_TIPO, COL_TAMANO, COL_SERVIDOR, COL_DISPONIBLE = range(len(COLUMNAS))
 AJUSTE_EMPEZAR_YA = "capturador/empezar_ya"
 ROL_ENLACE = Qt.UserRole   # en cada fila de enlace guardamos su objeto Enlace
+ROL_URLS = Qt.UserRole + 7   # los enlaces de un paquete provisional (aún sin analizar)
 
 
 def _colores() -> tuple[QColor, QColor]:
@@ -180,6 +181,8 @@ class PanelCapturador(QWidget):
         copiar.setShortcut(QKeySequence.Copy)            # Ctrl+C
         copiar.setShortcutContext(Qt.WidgetShortcut)     # solo con el foco en el árbol
         copiar.triggered.connect(self._copiar_seleccion)
+        abrir = QAction(tr("Abrir en el navegador"), self)
+        abrir.triggered.connect(self._abrir_en_el_navegador)
         quitar = QAction(tr("Quitar del capturador"), self)
         quitar.setShortcut(QKeySequence.Delete)          # Supr
         quitar.setShortcutContext(Qt.WidgetShortcut)
@@ -188,7 +191,7 @@ class PanelCapturador(QWidget):
         self.arbol.setContextMenuPolicy(Qt.ActionsContextMenu)
         separador = QAction(self)
         separador.setSeparator(True)
-        self.arbol.addActions([marcar, desmarcar, separador, copiar, quitar])
+        self.arbol.addActions([marcar, desmarcar, separador, copiar, abrir, quitar])
 
     # ---- Analizar ----
 
@@ -227,6 +230,7 @@ class PanelCapturador(QWidget):
         titulo = titulo_pagina or (urls[0] if len(urls) == 1 else tr("{n} enlaces", n=len(urls)))
         provisional = QTreeWidgetItem([titulo, "", "", "", tr("Analizando…")])
         provisional.setToolTip(COL_NOMBRE, "\n".join(urls[:50]))
+        provisional.setData(COL_NOMBRE, ROL_URLS, urls)   # para copiarlos o abrirlos si falla
         self.arbol.addTopLevelItem(provisional)
 
         hilo = HiloCapturador(urls, titulo_pagina)
@@ -391,7 +395,9 @@ class PanelCapturador(QWidget):
             if item.flags() & Qt.ItemIsUserCheckable:
                 item.setCheckState(COL_NOMBRE, estado)
 
-    def _copiar_seleccion(self) -> None:
+    def _urls_seleccion(self) -> list[str]:
+        """Los enlaces de lo seleccionado: filas, paquetes enteros y también los paquetes
+        que fallaron al analizarse (los que dicen "Error")."""
         urls = []
         for item in self.arbol.selectedItems():
             filas = [item] if item.parent() else _hijos(item)
@@ -399,6 +405,20 @@ class PanelCapturador(QWidget):
                 enlace = fila.data(COL_NOMBRE, ROL_ENLACE)
                 if enlace and enlace.url not in urls:
                     urls.append(enlace.url)
+            for url in item.data(COL_NOMBRE, ROL_URLS) or []:
+                if url not in urls:
+                    urls.append(url)
+        return urls
+
+    def _abrir_en_el_navegador(self) -> None:
+        """Abre lo seleccionado en el navegador. Sirve, por ejemplo, cuando la web pide
+        comprobar que eres una persona (Cloudflare): allí lo pasas y descargas con la
+        extensión. Como mucho 10 pestañas de golpe."""
+        for url in self._urls_seleccion()[:10]:
+            QDesktopServices.openUrl(QUrl(url))
+
+    def _copiar_seleccion(self) -> None:
+        urls = self._urls_seleccion()
         if urls:
             # Recordamos el texto para que la vigilancia del portapapeles no lo capture.
             self.texto_propio = "\n".join(urls)
@@ -473,7 +493,10 @@ class PanelCapturador(QWidget):
         fila.setText(COL_TAMANO, formatear_tamano(enlace.tamano))
         fila.setTextAlignment(COL_TAMANO, Qt.AlignRight | Qt.AlignVCenter)
         fila.setText(COL_SERVIDOR, enlace.servidor)
-        if enlace.disponible is None:
+        if enlace.disponible is None and enlace.detalle:
+            fila.setText(COL_DISPONIBLE, tr("No comprobado"))     # el motivo, en el tooltip
+            fila.setForeground(COL_DISPONIBLE, QBrush())
+        elif enlace.disponible is None:
             fila.setText(COL_DISPONIBLE, tr("Comprobando…") if not enlace.es_video_web or
                          enlace.nombre == enlace.url else "—")
             fila.setForeground(COL_DISPONIBLE, QBrush())

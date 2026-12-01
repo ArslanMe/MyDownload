@@ -131,3 +131,46 @@ def test_carpeta_index_of_con_subcarpetas(tmp_path):
     encontrados = {(e.carpeta_relativa, Path(e.url).name) for e in captura.enlaces}
     assert encontrados == {("", "programa.exe"), ("docs", "manual.pdf"), ("docs/viejos", "LEEME")}
     assert captura.titulo == "pub"
+
+
+# ---------------------------------------------------------------- vídeos: ¿existen?
+@pytest.mark.parametrize("error,disponible,estado", [
+    ("ERROR: [youtube] abc: Video unavailable. This video has been removed by the uploader",
+     False, "Fuera de línea"),
+    ("ERROR: [youtube] abc: Private video. Sign in if you've been granted access", False, "Fuera de línea"),
+    # No dicen nada del vídeo: no es "fuera de línea", es "no se pudo comprobar".
+    ("ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies-from-browser",
+     None, "No comprobado"),
+    ("ERROR: Could not copy Chrome cookie database. See https://github.com/yt-dlp/yt-dlp/issues/7271",
+     None, "No comprobado"),
+    ("ERROR: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>",
+     None, "No comprobado"),
+])
+def test_comprobar_video_distingue_los_errores(monkeypatch, error, disponible, estado):
+    def falla(url, procesar=True):
+        raise RuntimeError(error)
+    monkeypatch.setattr(capturador, "info_de_video", falla)
+    enlace = capturador._enlace_video("https://youtu.be/abc", "https://youtu.be/abc")
+    capturador._comprobar_video(enlace)
+    assert enlace.disponible is disponible
+    assert capturador.estado_de(enlace) == estado and enlace.detalle
+
+
+def test_sin_cookies_si_no_se_pueden_leer():
+    from descargador.motor.descarga import con_o_sin_cookies
+    llamadas, avisos = [], []
+
+    def preguntar(opciones):
+        llamadas.append("cookiesfrombrowser" in opciones)
+        if "cookiesfrombrowser" in opciones:
+            raise RuntimeError("ERROR: Failed to decrypt with DPAPI. See  https://github.com/yt-dlp/yt-dlp/issues/10927")
+        return {"title": "ok"}
+    assert con_o_sin_cookies(preguntar, {"cookiesfrombrowser": ("chrome",)}, avisos.append) == {"title": "ok"}
+    assert llamadas == [True, False] and "Sin la sesión del navegador" in avisos[0]
+
+    # El aviso anti-bots de YouTube también nombra las cookies, pero NO es un fallo al
+    # leerlas: no se repite (sin cookies sería aún peor).
+    def anti_bots(opciones):
+        raise RuntimeError("Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies")
+    with pytest.raises(RuntimeError, match="not a bot"):
+        con_o_sin_cookies(anti_bots, {"cookiesfrombrowser": ("firefox",)})

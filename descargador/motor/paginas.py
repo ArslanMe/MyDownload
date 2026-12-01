@@ -119,5 +119,6 @@ def es_comprobacion_cloudflare(error: HTTPError) -> bool:
 def error_cloudflare() -> ValueError:
     return ValueError(tr(
         "La web pide comprobar en el navegador que eres una persona (Cloudflare). Ábrela en "
-        "el navegador y descárgala con la extensión: botón derecho sobre el botón de "
-        "descarga → «Descargar enlace con el Descargador»"))
+        "el navegador (botón derecho → «Abrir en el navegador») y descárgala desde allí con "
+        "la extensión: botón derecho sobre el botón de descarga → «Descargar enlace con el "
+        "Descargador»"))

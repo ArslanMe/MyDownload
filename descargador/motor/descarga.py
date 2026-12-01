@@ -311,12 +311,44 @@ def id_de_video(url: str) -> str | None:
     return None
 
 
-def info_de_video(url: str) -> dict:
+def info_de_video(url: str, procesar: bool = True) -> dict:
     """Pregunta a yt-dlp por un vídeo SIN descargarlo: título, duración, etc.
-    Lanza una excepción si el vídeo no existe o no está disponible."""
-    opciones = {**_opciones_comunes(), "noplaylist": True, "skip_download": True}
-    with YoutubeDL(opciones) as ydl:
-        return ydl.extract_info(url, download=False)
+    Lanza una excepción si el vídeo no existe o no está disponible.
+
+    procesar=False: solo lo que dice la web, sin elegir formato. Basta para saber si el
+    vídeo existe y su título (lo usa el capturador), y se evitan errores de formato que
+    no significan que el vídeo no exista."""
+    def preguntar(opciones: dict) -> dict:
+        with YoutubeDL(opciones) as ydl:
+            return ydl.extract_info(url, download=False, process=procesar)
+    return con_o_sin_cookies(preguntar, {**_opciones_comunes(), "noplaylist": True,
+                                         "skip_download": True})
+
+
+# Errores al LEER las cookies del navegador. Pasa mucho con Chrome y Edge en Windows:
+# desde 2024 las cifran de una forma que yt-dlp no puede leer. (No confundir con el aviso
+# anti-bots de YouTube, que también nombra "--cookies-from-browser".)
+_ERROR_COOKIES = re.compile(
+    r"(?i)cookie database|decrypt with DPAPI|failed to (?:load|decrypt) cookies"
+    r"|could not find \w+ cookies|cookies? (?:file|database).*(?:locked|permission)")
+
+
+def es_error_de_cookies(error: Exception) -> bool:
+    return bool(_ERROR_COOKIES.search(str(error)))
+
+
+def con_o_sin_cookies(funcion: Callable[[dict], object], opciones: dict,
+                      al_avisar: Callable[[str], None] | None = None):
+    """funcion(opciones), y si falla al leer las cookies del navegador, otra vez sin
+    ellas: mejor bajar sin tu sesión (casi siempre funciona) que no bajar nada."""
+    try:
+        return funcion(opciones)
+    except Exception as error:
+        if "cookiesfrombrowser" not in opciones or not es_error_de_cookies(error):
+            raise
+        if al_avisar:
+            al_avisar(tr("Sin la sesión del navegador: {motivo}", motivo=_motivo(error)))
+        return funcion({k: v for k, v in opciones.items() if k != "cookiesfrombrowser"})
 
 
 @dataclass
@@ -459,18 +491,23 @@ def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
         # Un segundo entre subtítulo y subtítulo: YouTube corta (error 429) a quien pide
         # muchos seguidos, sobre todo los automáticos traducidos.
         opciones["sleep_interval_subtitles"] = 1
+    def ejecutar(opciones_: dict) -> dict:
+        return _ejecutar_yt_dlp(opciones_, url, info_prefabricada)
+
+    def avisar(texto: str) -> None:
+        al_progresar(Progreso("aviso", "", texto, None, None))   # la interfaz lo muestra
+
     try:
-        info = _ejecutar_yt_dlp(opciones, url, info_prefabricada)
+        info = con_o_sin_cookies(ejecutar, opciones, avisar)
     except Exception as error:
         if not (opciones.get("writesubtitles") and _ERROR_SUBTITULOS.search(str(error))):
             raise
         # Fallaron SOLO los subtítulos (p. ej. YouTube no deja bajar los automáticos
         # traducidos). Mejor el vídeo sin subtítulos que nada: repetimos sin ellos y lo
         # avisamos (la interfaz lo muestra en la fila).
-        al_progresar(Progreso("aviso", "", tr("Sin subtítulos: {motivo}",
-                                              motivo=_motivo(error)), None, None))
+        avisar(tr("Sin subtítulos: {motivo}", motivo=_motivo(error)))
         _quitar_subtitulos(opciones)
-        info = _ejecutar_yt_dlp(opciones, url, info_prefabricada)
+        info = con_o_sin_cookies(ejecutar, opciones, avisar)
     ruta = None
     descargas = (info or {}).get("requested_downloads") or []
     if descargas and descargas[0].get("filepath"):
