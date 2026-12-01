@@ -32,5 +32,12 @@ jobs:
       - name: Revisar el código con pyflakes
         run: python -m pyflakes descargador main.py tests
 
+      # La extensión del navegador es JavaScript: "node --check" la lee sin ejecutarla y
+      # avisa de errores de sintaxis (como pyflakes con Python). Node viene de serie.
+      - name: Revisar la extensión del navegador
+        run: |
+          node --check extension/fondo.js
+          node --check extension/ventana.js
+
       - name: Ejecutar las pruebas
         run: python -m pytest -v

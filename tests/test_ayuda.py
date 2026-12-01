@@ -31,7 +31,8 @@ FUNCIONES = ["Formatos…", "Listas y canales", "subtítulos", "sesión", "Captu
              "Pausar cola", "Limitar velocidad", "Reintentar", "Programador", "apagar",
              "bandeja", "Tema", "Actualizaciones", "volúmenes", "Ya en tu lista", "Index of",
              "Releases de GitHub", "Comprobar suma", "SHA-256", "Instalador", "Portable",
-             "Iniciar con Windows", "Una sola copia", "F1", "Supr", "Problemas frecuentes"]
+             "Iniciar con Windows", "Una sola copia", "Extensión del navegador",
+             "Capturar los enlaces", "descargas del navegador", "cookies", "F1", "Supr", "Problemas frecuentes"]
 
 
 @pytest.mark.parametrize("funcion", FUNCIONES)

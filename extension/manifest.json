@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Descargador",
+  "version": "1.0.0",
+  "description": "Envía enlaces, vídeos y descargas al programa Descargador de Windows.",
+  "icons": {
+    "16": "iconos/16.png",
+    "32": "iconos/32.png",
+    "48": "iconos/48.png",
+    "128": "iconos/128.png"
+  },
+  "action": {
+    "default_title": "Descargador",
+    "default_popup": "ventana.html",
+    "default_icon": {
+      "16": "iconos/16.png",
+      "32": "iconos/32.png"
+    }
+  },
+  "background": {
+    "service_worker": "fondo.js",
+    "scripts": ["fondo.js"]
+  },
+  "permissions": [
+    "contextMenus",
+    "cookies",
+    "downloads",
+    "notifications",
+    "scripting",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "descargador@arslanme.github.io",
+      "strict_min_version": "128.0"
+    }
+  }
+}

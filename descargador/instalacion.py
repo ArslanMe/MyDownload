@@ -17,6 +17,18 @@ esta clave del registro (la de TU usuario, así que no hacen falta permisos):
         Descargador = "C:\\...\\Descargador.exe" --minimizado
 
 --minimizado hace que arranque escondido en la bandeja, sin abrir la ventana.
+
+Enlaces "descargador://": la extensión del navegador los usa para ABRIR el programa
+cuando está cerrado. Igual que "mailto:" abre tu correo, Windows mira en el registro qué
+programa abre cada esquema:
+
+    HKEY_CURRENT_USER\\Software\\Classes\\descargador
+        (predeterminado) = "URL:Descargador"
+        URL Protocol     = ""
+        shell\\open\\command\\(predeterminado) = "C:\\...\\Descargador.exe" "%1"
+
+("%1" es el enlace entero, que llega como argumento; el programa no necesita leerlo:
+solo se abre, o trae al frente la copia que ya estaba abierta.)
 """
 import sys
 from pathlib import Path
@@ -74,6 +86,37 @@ def poner_inicio_con_windows(activar: bool, exe: Path) -> None:
                 winreg.DeleteValue(clave, NOMBRE_INICIO)
             except FileNotFoundError:
                 pass   # ya no estaba: nada que hacer
+
+
+ESQUEMA = "descargador"
+CLAVE_ESQUEMA = rf"Software\Classes\{ESQUEMA}"
+
+
+def orden_de_protocolo(exe: Path) -> str:
+    return f'"{exe}" "%1"'
+
+
+def registrar_protocolo(exe: Path) -> None:
+    """Apunta "descargador://" a ESTE .exe (si ya apuntaba aquí, no toca nada)."""
+    if not INICIO_DISPONIBLE:
+        return
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CLAVE_ESQUEMA + r"\shell\open\command") as clave:
+            if winreg.QueryValueEx(clave, "")[0] == orden_de_protocolo(exe):
+                return
+    except OSError:
+        pass   # no estaba registrado (o no se pudo leer): lo registramos
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, CLAVE_ESQUEMA) as clave:
+            winreg.SetValueEx(clave, "", 0, winreg.REG_SZ, "URL:Descargador")
+            winreg.SetValueEx(clave, "URL Protocol", 0, winreg.REG_SZ, "")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, CLAVE_ESQUEMA + r"\DefaultIcon") as clave:
+            winreg.SetValueEx(clave, "", 0, winreg.REG_SZ, f'"{exe}",0')
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, CLAVE_ESQUEMA + r"\shell\open\command") as clave:
+            winreg.SetValueEx(clave, "", 0, winreg.REG_SZ, orden_de_protocolo(exe))
+    except OSError:
+        pass   # sin esto solo falla "abrir el programa desde la extensión"
 
 
 def reparar_inicio(exe: Path) -> None:

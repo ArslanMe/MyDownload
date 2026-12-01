@@ -100,6 +100,27 @@ Una **suma de comprobación** (o *huella*, *hash*) es un código que sale del co
 - **Automática**: cuando la suma se conoce (p. ej. en una Release de GitHub), el programa la comprueba al terminar. Si coincide, el estado es **Completado ✓**. Si no coincide, la descarga queda en **Error** ("La suma de comprobación no coincide") y no se reintenta sola: no abras ese archivo.
 - **A mano**: botón derecho sobre una descarga completada → **Comprobar suma (SHA-256)…** (también en el menú Descargas). Se calcula la suma del archivo; pega la que publica la web y verás **✓ Coincide** en verde o **✗ NO coincide** en rojo. Al pegarla se elige solo el algoritmo por su longitud (**MD5**, **SHA-1**, **SHA-256** o **SHA-512**). Con **Copiar** te llevas la suma calculada.
 
+## Extensión del navegador
+
+Con la extensión, el navegador (Chrome, Edge, Brave, Opera o Firefox) le manda los enlaces al Descargador sin copiar ni pegar.
+
+**Instalarla:** menú **Ayuda → Extensión del navegador…**, botón **Preparar la carpeta**, y sigue los pasos de esa ventana. En Chrome y Edge se carga con el **Modo de desarrollador → Cargar descomprimida**. En Firefox, de momento, solo como complemento temporal (se quita al cerrar Firefox).
+
+**Usarla:**
+
+- **Botón derecho sobre un enlace → Descargar enlace con el Descargador.** Va directo a la cola.
+- **Botón derecho sobre un vídeo, audio o imagen → Descargar con el Descargador.** Si el vídeo es de los que la web arma por trozos (YouTube y casi todas), se manda la página y yt-dlp saca el vídeo.
+- **Botón derecho en la página → Capturar los enlaces de esta página.** Aparecen en el **Capturador de enlaces**, con lo que tú ves (también en páginas en las que has iniciado sesión).
+- **Selecciona un trozo de la página → Capturar los enlaces seleccionados.** Solo los de ese trozo, incluidos los enlaces escritos como texto.
+- **Icono del Descargador** en la barra: dice si el programa está abierto, **descarga la página** (para vídeos) o **captura sus enlaces**.
+- **Enviar al Descargador las descargas del navegador** (casilla en el icono, desactivada de serie): cuando el navegador empieza a descargar algo, se cancela allí y lo baja el Descargador, como hace IDM. Si el programa está cerrado, lo descarga el navegador como siempre.
+
+**Sesión iniciada:** la extensión manda también la página de la que vienes (*Referer*) y tus **cookies de esa web**, para que bajen los archivos que exigen haber iniciado sesión. Las cookies solo se mandan al servidor del enlace (nunca a otro al que redirija) y **no se guardan**: se olvidan al terminar la descarga o al cerrar el programa.
+
+**Si el programa está cerrado**, la extensión lo abre (el navegador pregunta *¿Abrir Descargador?*; puedes marcar que lo permita siempre) y manda los enlaces cuando está listo.
+
+**Seguridad:** el programa escucha solo dentro de tu PC (`127.0.0.1:9614`) y rechaza lo que venga de páginas web, así que ninguna web puede colarte descargas. Se puede desactivar en **Opciones → Descargas → Recibir enlaces de la extensión del navegador**.
+
 ## La lista de descargas
 
 **Columnas**: Nombre, Tamaño, Progreso, Velocidad, Tiempo restante, Estado, Formato y fecha en que se añadió. **Pulsa el título** de una columna para ordenar por ella; pulsa otra vez para invertir el orden.

@@ -10,6 +10,8 @@ Resultado:
     dist\Descargador\Descargador.exe      el programa (ábrelo con doble clic)
     dist\Descargador-windows.zip          versión PORTABLE: lo mismo, comprimido
     dist\Descargador-instalador.exe       el INSTALADOR (hecho con Inno Setup)
+    dist\Descargador-extension.zip        la extensión del navegador (también va dentro
+                                         del programa: Ayuda -> Extensión del navegador)
 
 El instalador necesita Inno Setup 6. Si no lo tienes, instálalo una vez con:
     winget install JRSoftware.InnoSetup
@@ -101,6 +103,9 @@ if ($proceso.ExitCode -ne 0) { throw "La autoprueba del .exe ha fallado (ver arr
 
 $zip = Join-Path $raiz "dist\Descargador-windows.zip"
 Compress-Archive -Path (Join-Path $raiz "dist\Descargador") -DestinationPath $zip -Force
+# La extensión, comprimida aparte (con sus archivos en la raíz del .zip: así lo piden las
+# tiendas de extensiones de Chrome, Edge y Firefox).
+Compress-Archive -Path (Join-Path $raiz "extension\*") -DestinationPath (Join-Path $raiz "dist\Descargador-extension.zip") -Force
 
 Write-Host "`n== 6/6 Instalador (Inno Setup) ==" -ForegroundColor Cyan
 # ISCC.exe es el compilador de Inno Setup "de consola". Lo buscamos en el PATH y donde lo

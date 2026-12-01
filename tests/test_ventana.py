@@ -51,6 +51,7 @@ def ventana(app, tmp_path, monkeypatch):
     ajustes.clear()
     ajustes.setValue(vp.AJUSTE_REINTENTOS, 3)
     ajustes.setValue(vp.AJUSTE_ESPERA, 1)        # 1 s para que la prueba vaya rápido
+    ajustes.setValue(vp.AJUSTE_EXTENSION, False)  # sin buzón en el puerto 9614 (ver test_puente)
     v = vp.VentanaPrincipal("pruebas")
     v.carpeta = tmp_path / "descargas"
     yield v
@@ -529,3 +530,62 @@ def test_opcion_iniciar_con_windows(ventana, monkeypatch):
     monkeypatch.setattr(opciones.DialogoOpciones, "exec", aceptar_sin_tocar)
     ventana.abrir_opciones()
     assert registro["exe"] is None
+
+
+# --------------------------------------------------------------------------------------
+# Extensión del navegador
+# --------------------------------------------------------------------------------------
+
+def test_pedido_de_la_extension_con_sesion(ventana, servidor):
+    from urllib.parse import quote
+
+    from descargador.puente import EnlaceRecibido, Pedido
+    from servidor_pruebas import contenido
+
+    pagina = f"{servidor.base}/zona-privada"
+    url = f"{servidor.base}/archivo/400000?cookie=sesion%3Dabc&referer={quote(pagina, safe='')}"
+    ventana.al_recibir_pedido(Pedido("descargar", [
+        EnlaceRecibido(url, "privado.bin", referer=pagina, cookies="sesion=abc")]))
+    id_ = max(ventana.descargas)
+    d = ventana.descargas[id_]
+    assert d.nombre == "privado.bin" and d.referer == pagina
+    esperar(lambda: d.estado in ("completada", "error"))
+    assert d.estado == "completada", d.mensaje
+    assert Path(d.ruta).read_bytes() == contenido(400000, 1)
+    assert id_ not in ventana.cookies                       # las cookies, fuera de la memoria
+    # Y no se guardan en el historial (solo el Referer).
+    ventana._guardar_historial()
+    guardado = historial.ARCHIVO.read_text(encoding="utf-8")
+    assert pagina in guardado and "sesion=abc" not in guardado
+
+
+def test_pedido_de_capturar_va_al_capturador(ventana, servidor):
+    from descargador.puente import EnlaceRecibido, Pedido
+
+    urls = [f"{servidor.base}/doc.pdf", f"{servidor.base}/menu", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"]
+    ventana.al_recibir_pedido(Pedido("capturar", [EnlaceRecibido(u) for u in urls], "Mi página"))
+    assert ventana.pestanas.currentWidget() is ventana.capturador
+    arbol = ventana.capturador.arbol
+    esperar(lambda: arbol.topLevelItemCount() and arbol.topLevelItem(0).childCount())
+    paquete = arbol.topLevelItem(0)
+    assert paquete.text(0) == "Mi página"
+    # La página del menú no es descargable: se queda fuera.
+    nombres = sorted(paquete.child(i).text(0) for i in range(paquete.childCount()))
+    assert len(nombres) == 2 and "doc.pdf" in nombres
+    ventana.capturador.vaciar()
+
+
+def test_opcion_de_la_extension_enciende_y_apaga(ventana, monkeypatch):
+    from descargador.ui import opciones
+
+    llamadas = []
+    monkeypatch.setattr(ventana.puente, "encender", lambda: llamadas.append("encender"))
+    monkeypatch.setattr(ventana.puente, "apagar", lambda: llamadas.append("apagar"))
+    for marcar in (True, False):
+        def aceptar(dialogo, marcar=marcar):
+            dialogo.extension.setChecked(marcar)
+            return opciones.DialogoOpciones.Accepted
+        monkeypatch.setattr(opciones.DialogoOpciones, "exec", aceptar)
+        ventana.abrir_opciones()
+    assert llamadas == ["encender", "apagar"]
+    assert QSettings().value(vp.AJUSTE_EXTENSION, type=bool) is False

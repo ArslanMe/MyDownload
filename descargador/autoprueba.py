@@ -80,6 +80,22 @@ def ejecutar(destino: str, url_prueba: str | None, version_yt_dlp: str) -> int:
     comprobar("Deno", programa("deno", "--version"))
     comprobar("PySide6", qt)
     comprobar("Extractores", extractores)
+
+    def extension():
+        from descargador.ui.extension import carpeta_incluida, version_de
+        version = version_de(carpeta_incluida())
+        if version is None:
+            raise FileNotFoundError(f"no está en {carpeta_incluida()}")
+        return f"versión {version}"
+
+    def puente():
+        from descargador.puente import ServidorPuente
+        servidor = ServidorPuente(lambda pedido: None, puerto=0)   # un puerto libre cualquiera
+        servidor.server_close()
+        return "el buzón para la extensión se puede abrir"
+
+    comprobar("Extensión del navegador", extension)
+    comprobar("Puente con la extensión", puente)
     if url_prueba:
         comprobar(f"Descarga de {url_prueba}", descarga)
 

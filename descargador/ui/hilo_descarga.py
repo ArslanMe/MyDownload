@@ -14,6 +14,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
+from descargador.motor.archivo import SIN_SESION, Sesion
 from descargador.motor.descarga import Formato, Progreso, descargar
 
 
@@ -31,7 +32,7 @@ class HiloDescarga(QThread):
     fallido = Signal(int, str)       # id, mensaje de error
 
     def __init__(self, id_descarga: int, url: str, carpeta: Path, formato: Formato,
-                 conexiones: int = 8, huella: str = "") -> None:
+                 conexiones: int = 8, huella: str = "", sesion: Sesion = SIN_SESION) -> None:
         super().__init__()
         self.id_descarga = id_descarga
         self.url = url
@@ -39,6 +40,7 @@ class HiloDescarga(QThread):
         self.formato = formato
         self.conexiones = conexiones
         self.huella = huella
+        self.sesion = sesion
         self._cancelar = False
 
     def cancelar(self) -> None:
@@ -55,7 +57,7 @@ class HiloDescarga(QThread):
         Ojo: se arranca con hilo.start(), NUNCA llamando a run() directamente."""
         try:
             ruta = descargar(self.url, self.carpeta, self.formato, self._al_progresar,
-                             self.conexiones, self.huella)
+                             self.conexiones, self.huella, self.sesion)
         except DescargaCancelada:
             self.fallido.emit(self.id_descarga, "Cancelada")
         except Exception as error:  # noqa: BLE001 - cualquier fallo debe llegar a la tabla

@@ -44,6 +44,7 @@ class ValoresOpciones:
     # Abrir el programa (en la bandeja) al entrar en Windows. None = no disponible (con
     # "python main.py" no se puede: solo con Descargador.exe).
     iniciar_con_windows: bool | None = None
+    extension: bool = True   # recibir enlaces de la extensión del navegador
 
 
 class DialogoOpciones(QDialog):
@@ -113,6 +114,13 @@ class DialogoOpciones(QDialog):
             self.iniciar_con_windows.setEnabled(False)
             self.iniciar_con_windows.setToolTip("Solo con Descargador.exe (no desde el código fuente)")
 
+        self.extension = QCheckBox("Recibir enlaces de la extensión del navegador")
+        self.extension.setChecked(valores.extension)
+        self.extension.setToolTip("Escucha en 127.0.0.1 (solo dentro de este PC). Para "
+                                  "instalar la extensión: Ayuda → Extensión del navegador…")
+        grupo_navegador = QGroupBox("Navegador")
+        QFormLayout(grupo_navegador).addRow(self.extension)
+
         grupo_aspecto = QGroupBox("Apariencia y bandeja")
         formulario = QFormLayout(grupo_aspecto)
         formulario.addRow("Tema:", self.tema)
@@ -162,7 +170,7 @@ class DialogoOpciones(QDialog):
 
         # Con tantos grupos el diálogo no cabría a lo alto: los repartimos en pestañas.
         pestanas = QTabWidget()
-        for titulo, grupos in (("Descargas", [grupo_reintentos, grupo_limite]),
+        for titulo, grupos in (("Descargas", [grupo_reintentos, grupo_limite, grupo_navegador]),
                                ("Vídeos", [grupo_videos]),
                                ("Apariencia", [grupo_aspecto])):
             pagina = QWidget()
@@ -186,4 +194,5 @@ class DialogoOpciones(QDialog):
                                self.incrustar.isChecked(), self.caratula.isChecked(),
                                self.buscar_versiones.isChecked(),
                                self.iniciar_con_windows.isChecked()
-                               if self.iniciar_con_windows.isEnabled() else None)
+                               if self.iniciar_con_windows.isEnabled() else None,
+                               self.extension.isChecked())

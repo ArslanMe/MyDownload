@@ -110,14 +110,21 @@ def capturar(url: str) -> Captura:
         # página normal, sino el contenido de la carpeta. La recorremos entera.
         return _capturar_carpeta(url_final, lector)
     base = urljoin(url_final, lector.base) if lector.base else url_final
+    # urljoin convierte enlaces relativos en absolutos:
+    #   base "https://web.com/descargas/" + "app.exe"  -> "https://web.com/descargas/app.exe"
+    #   base "https://web.com/descargas/" + "/doc.pdf" -> "https://web.com/doc.pdf"
+    absolutos = [urljoin(base, bruto.strip()) for bruto in lector.enlaces]
+    return capturar_enlaces(lector.titulo.strip() or urlparse(url_final).netloc, absolutos)
 
+
+def capturar_enlaces(titulo: str, urls: list[str]) -> Captura:
+    """Un paquete con los enlaces descargables de una lista YA sacada de una página (la
+    que lee capturar(), o la que manda la extensión del navegador, que ve la página tal
+    cual la tienes abierta). NO se conecta a nada: solo mira cada enlace."""
     enlaces, vistos = [], set()
-    for bruto in lector.enlaces:
-        # urljoin convierte enlaces relativos en absolutos:
-        #   base "https://web.com/descargas/" + "app.exe"  -> "https://web.com/descargas/app.exe"
-        #   base "https://web.com/descargas/" + "/doc.pdf" -> "https://web.com/doc.pdf"
+    for url in urls:
         # urldefrag quita el "#seccion" del final, que no cambia el archivo.
-        absoluto = urldefrag(urljoin(base, bruto.strip()))[0]
+        absoluto = urldefrag(url.strip())[0]
         if not absoluto.startswith(("http://", "https://")):
             continue  # mailto:, javascript:...
         enlace = _clasificar(absoluto)
@@ -130,8 +137,7 @@ def capturar(url: str) -> Captura:
             continue
         vistos.add(clave)
         enlaces.append(enlace)
-
-    return Captura(lector.titulo.strip() or urlparse(url_final).netloc, enlaces)
+    return Captura(titulo, enlaces)
 
 
 class _LectorDeEnlaces(HTMLParser):

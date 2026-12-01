@@ -71,6 +71,7 @@ jobs:
           path: |
             dist/Descargador-instalador.exe
             dist/Descargador-windows.zip
+            dist/Descargador-extension.zip
             dist/autoprueba*.txt
             dist/instalador.log
 
@@ -84,7 +85,8 @@ jobs:
         #  - La Release se creó desde la página de GitHub (que crea la etiqueta a la vez):
         #    ya existe -> solo le subimos los archivos (--clobber: reemplaza si ya estaban).
         run: |
-          $archivos = @("dist/Descargador-instalador.exe", "dist/Descargador-windows.zip")
+          $archivos = @("dist/Descargador-instalador.exe", "dist/Descargador-windows.zip",
+                        "dist/Descargador-extension.zip")
           gh release view $env:GITHUB_REF_NAME *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:GITHUB_REF_NAME @archivos --clobber
