@@ -25,6 +25,7 @@ COMPONENTES = [
     ("yt-dlp", "Unlicense (dominio público)", "https://github.com/yt-dlp/yt-dlp"),
     ("FFmpeg", "GPL", "https://ffmpeg.org"),
     ("Deno", "MIT", "https://deno.com"),
+    ("7-Zip", "LGPL + restricción unRAR", "https://www.7-zip.org"),
     ("Qt / PySide6", "LGPL", "https://www.qt.io/qt-for-python"),
     ("Python", "PSF", "https://www.python.org"),
 ]

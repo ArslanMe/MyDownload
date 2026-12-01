@@ -70,7 +70,7 @@ function Preparar-Programa([string]$nombre, [string]$url, [string[]]$ejecutables
 Write-Host "`n== 1/6 Dependencias de Python ==" -ForegroundColor Cyan
 Ejecutar python @("-m", "pip", "install", "--upgrade", "pyinstaller", "-r", "requirements.txt")
 
-Write-Host "`n== 2/6 FFmpeg y Deno ==" -ForegroundColor Cyan
+Write-Host "`n== 2/6 FFmpeg, Deno y 7-Zip ==" -ForegroundColor Cyan
 # FFmpeg: la compilación que publica el propio proyecto yt-dlp (con arreglos para yt-dlp).
 Preparar-Programa "ffmpeg" `
     "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" `
@@ -78,6 +78,28 @@ Preparar-Programa "ffmpeg" `
 Preparar-Programa "deno" `
     "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" `
     @("deno.exe")
+
+# 7-Zip (para "descomprimir al terminar"): SIEMPRE la última versión, porque abre archivos
+# bajados de internet y cada versión arregla fallos de seguridad. Lo publica su autor en
+# GitHub (ip7z/7zip). El instalador de 7-Zip es a su vez un .7z: con el pequeño 7zr.exe
+# sacamos de él solo 7z.exe y 7z.dll (el .dll trae los formatos: .zip, .rar, .tar...).
+# ¿Cuál es la última? ".../releases/latest" redirige a ".../releases/tag/26.01": el número
+# está al final de la dirección a la que llegamos. (Sin usar la API de GitHub, que limita
+# las consultas anónimas y fallaría a veces en GitHub Actions.)
+$respuesta = Invoke-WebRequest "https://github.com/ip7z/7zip/releases/latest" -UseBasicParsing
+$final = $respuesta.BaseResponse.ResponseUri                       # Windows PowerShell 5
+if (-not $final) { $final = $respuesta.BaseResponse.RequestMessage.RequestUri }   # PowerShell 7
+$version7z = ($final.AbsoluteUri -split "/")[-1]                   # "26.01"
+$descargas7z = "https://github.com/ip7z/7zip/releases/download/$version7z"
+$instalador7z = Join-Path $cache "7z-$version7z-x64.exe"
+$siete_r = Join-Path $cache "7zr-$version7z.exe"
+if (-not (Test-Path $instalador7z)) {
+    Write-Host "Descargando 7-Zip $version7z..."
+    Invoke-WebRequest "$descargas7z/7z$($version7z -replace '\.', '')-x64.exe" -OutFile $instalador7z
+    Invoke-WebRequest "$descargas7z/7zr.exe" -OutFile $siete_r
+}
+Ejecutar $siete_r @("e", "-y", "-o$bin", $instalador7z, "7z.exe", "7z.dll")
+Write-Host "7-Zip $version7z listo"
 
 Write-Host "`n== 3/6 Ruedas (.whl) de yt-dlp ==" -ForegroundColor Cyan
 # Exactamente las versiones instaladas en este entorno, para que coincidan con lo que

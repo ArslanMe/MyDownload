@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
+    QRadioButton,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -45,6 +47,10 @@ class ValoresOpciones:
     # "python main.py" no se puede: solo con Descargador.exe).
     iniciar_con_windows: bool | None = None
     extension: bool = True   # recibir enlaces de la extensión del navegador
+    descomprimir: bool = True       # descomprimir .zip, .rar, .7z... al terminar
+    desc_subcarpeta: bool = True    # en una carpeta con su nombre (si no, al lado)
+    desc_borrar: bool = False       # borrar los comprimidos si todo fue bien
+    contrasenas: str = ""           # una por línea, para los comprimidos con contraseña
 
 
 class DialogoOpciones(QDialog):
@@ -163,6 +169,36 @@ class DialogoOpciones(QDialog):
         formulario.addRow(self.incrustar)
         formulario.addRow(self.caratula)
 
+        # --- Descomprimir ---
+        self.descomprimir = QCheckBox("Descomprimir al terminar (.zip, .rar, .7z, .tar… y sus partes)")
+        self.descomprimir.setChecked(valores.descomprimir)
+        self.desc_subcarpeta = QRadioButton("En una carpeta con el nombre del archivo")
+        al_lado = QRadioButton("En la misma carpeta que el archivo")
+        (self.desc_subcarpeta if valores.desc_subcarpeta else al_lado).setChecked(True)
+        self.desc_borrar = QCheckBox("Borrar los comprimidos si se descomprimen bien")
+        self.desc_borrar.setChecked(valores.desc_borrar)
+        self.contrasenas = QPlainTextEdit(valores.contrasenas)
+        self.contrasenas.setPlaceholderText("Una contraseña por línea")
+        self.contrasenas.setTabChangesFocus(True)
+
+        grupo_descomprimir = QGroupBox("Descomprimir")
+        formulario = QFormLayout(grupo_descomprimir)
+        formulario.addRow(self.descomprimir)
+        formulario.addRow(self.desc_subcarpeta)
+        formulario.addRow(al_lado)
+        formulario.addRow(self.desc_borrar)
+        nota = QLabel("Si un archivo partido en varias partes aún se está bajando, se espera a "
+                      "tenerlas todas. «Descomprimir» (botón derecho) lo hace a mano.")
+        nota.setWordWrap(True)
+        formulario.addRow(nota)
+        grupo_contrasenas = QGroupBox("Contraseñas")
+        columna_contrasenas = QVBoxLayout(grupo_contrasenas)
+        explicacion = QLabel("Para los comprimidos con contraseña: se prueban todas, una a una. "
+                             "Se guardan en este equipo sin cifrar.")
+        explicacion.setWordWrap(True)
+        columna_contrasenas.addWidget(explicacion)
+        columna_contrasenas.addWidget(self.contrasenas)
+
         # Botones estándar Aceptar/Cancelar (con los textos del idioma del sistema).
         botones = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         botones.accepted.connect(self.accept)   # accept() cierra devolviendo Accepted
@@ -172,6 +208,7 @@ class DialogoOpciones(QDialog):
         pestanas = QTabWidget()
         for titulo, grupos in (("Descargas", [grupo_reintentos, grupo_limite, grupo_navegador]),
                                ("Vídeos", [grupo_videos]),
+                               ("Descomprimir", [grupo_descomprimir, grupo_contrasenas]),
                                ("Apariencia", [grupo_aspecto])):
             pagina = QWidget()
             columna = QVBoxLayout(pagina)
@@ -195,4 +232,6 @@ class DialogoOpciones(QDialog):
                                self.buscar_versiones.isChecked(),
                                self.iniciar_con_windows.isChecked()
                                if self.iniciar_con_windows.isEnabled() else None,
-                               self.extension.isChecked())
+                               self.extension.isChecked(),
+                               self.descomprimir.isChecked(), self.desc_subcarpeta.isChecked(),
+                               self.desc_borrar.isChecked(), self.contrasenas.toPlainText().strip())

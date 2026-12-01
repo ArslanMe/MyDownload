@@ -19,6 +19,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from PySide6.QtCore import QSettings, QSize, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QIcon, QKeySequence
@@ -87,7 +88,15 @@ from descargador.ui.hilo_actualizacion import HiloActualizacion
 from descargador.ui.hilo_analisis import HiloAnalisis
 from descargador.ui.acerca import DialogoAcercaDe
 from descargador.ui.actualizacion import DialogoVersionNueva, HiloBuscarVersion
+from descargador.motor.descomprimir import (
+    ErrorDescompresion,
+    OpcionesDescompresion,
+    clave_de_grupo,
+    es_comprimido,
+    partes_de,
+)
 from descargador.ui.ayuda import DialogoAyuda
+from descargador.ui.hilo_descompresion import HiloDescompresion
 from descargador.ui.extension import DialogoExtension
 from descargador.ui.puente import PuenteQt
 from descargador.ui.huella import DialogoHuella
@@ -152,6 +161,10 @@ AJUSTE_INCRUSTAR = "videos/incrustar_subtitulos"
 AJUSTE_CARATULA = "videos/caratula"
 AJUSTE_BUSCAR_VERSIONES = "programa/buscar_versiones"
 AJUSTE_EXTENSION = "extension/activada"
+AJUSTE_DESCOMPRIMIR = "descomprimir/al_terminar"
+AJUSTE_DESC_SUBCARPETA = "descomprimir/subcarpeta"
+AJUSTE_DESC_BORRAR = "descomprimir/borrar"
+AJUSTE_CONTRASENAS = "descomprimir/contrasenas"
 SIMULTANEAS_POR_DEFECTO = 3
 
 # Cada celda de Qt puede guardar datos "invisibles" además del texto, en distintos
@@ -235,6 +248,9 @@ class VentanaPrincipal(QMainWindow):
         # cerrar el programa se olvidan (si una descarga sigue otro día sin ellas y la
         # web las exige, basta con volver a mandarla desde el navegador).
         self.cookies: dict[int, str] = {}
+        # Descompresiones en marcha, por la parte que se abre (ruta del primer volumen).
+        self.descompresiones: dict[str, HiloDescompresion] = {}
+        self.porcentaje_descompresion: dict[int, int] = {}
 
         # Pausar la cola: lo que espera no arranca, y lo que estaba en marcha se detiene
         # y vuelve al principio de la cola (conservando lo bajado).
@@ -500,6 +516,9 @@ class VentanaPrincipal(QMainWindow):
         self.accion_huella.setToolTip("Calcular la suma de comprobación del archivo y compararla "
                                       "con la que publica la web")
         self.accion_huella.triggered.connect(self.comprobar_huella)
+        self.accion_descomprimir = QAction("Descomprimir", self)
+        self.accion_descomprimir.setToolTip("Descomprimir el archivo (con todas sus partes) junto a él")
+        self.accion_descomprimir.triggered.connect(lambda: self.descomprimir_seleccion())
 
         # Barra de menús, como en IDM: aquí están TODAS las acciones. Una QAction puede
         # estar a la vez en un menú, en la barra de herramientas y en el botón derecho.
@@ -509,7 +528,8 @@ class VentanaPrincipal(QMainWindow):
         menu.addSeparator()
         menu.addAction("Salir", self.salir)
         menu = self.menuBar().addMenu("&Descargas")
-        for accion in (self.accion_ver_progreso, self.accion_huella, self.accion_abrir_archivo,
+        for accion in (self.accion_ver_progreso, self.accion_huella, self.accion_descomprimir,
+                       self.accion_abrir_archivo,
                        self.accion_abrir_contenedora, self.accion_copiar_enlace, None, self.accion_reintentar, self.accion_cancelar, self.accion_quitar, None,
                        self.accion_pausar, self.accion_limitar, self.accion_programador):
             menu.addSeparator() if accion is None else menu.addAction(accion)
@@ -560,7 +580,8 @@ class VentanaPrincipal(QMainWindow):
         self.tabla.setContextMenuPolicy(Qt.ActionsContextMenu)
         separador = QAction(self)
         separador.setSeparator(True)
-        self.tabla.addActions([self.accion_ver_progreso, self.accion_huella, self.accion_abrir_archivo,
+        self.tabla.addActions([self.accion_ver_progreso, self.accion_huella, self.accion_descomprimir,
+                               self.accion_abrir_archivo,
                                self.accion_abrir_contenedora,
                                self.accion_copiar_enlace, separador, self.accion_reintentar,
                                self.accion_cancelar, self.accion_quitar])
@@ -922,6 +943,9 @@ class VentanaPrincipal(QMainWindow):
                 d.tamano = Path(ruta).stat().st_size
                 self._poner(fila, COL_TAMANO, formatear_tamano(d.tamano), d.tamano)
         self._cambiar_estado(id_descarga, "completada")
+        # ¿Era un comprimido? Se descomprime (o espera a sus otras partes). singleShot(0):
+        # justo después, cuando esta descarga ya figura como completada del todo.
+        QTimer.singleShot(0, lambda: self._descomprimir_si_toca(id_descarga))
         self._avisar("completadas", self.descargas[id_descarga].nombre)
 
     def al_fallar(self, id_descarga: int, mensaje: str) -> None:
@@ -995,7 +1019,11 @@ class VentanaPrincipal(QMainWindow):
             # Esto no se guarda en QSettings: lo que manda es el registro de Windows (también
             # lo puede cambiar el instalador). None = no disponible (desde el código fuente).
             instalacion.inicio_con_windows() if instalacion.INICIO_DISPONIBLE else None,
-            self.ajustes.value(AJUSTE_EXTENSION, True, type=bool))
+            self.ajustes.value(AJUSTE_EXTENSION, True, type=bool),
+            self.ajustes.value(AJUSTE_DESCOMPRIMIR, True, type=bool),
+            self.ajustes.value(AJUSTE_DESC_SUBCARPETA, True, type=bool),
+            self.ajustes.value(AJUSTE_DESC_BORRAR, False, type=bool),
+            self.ajustes.value(AJUSTE_CONTRASENAS, "", type=str))
         dialogo = DialogoOpciones(actuales, self)
         if dialogo.exec() != DialogoOpciones.Accepted:
             return
@@ -1017,6 +1045,10 @@ class VentanaPrincipal(QMainWindow):
         self.ajustes.setValue(AJUSTE_BUSCAR_VERSIONES, nuevos.buscar_versiones)
         self.accion_buscar_al_iniciar.setChecked(nuevos.buscar_versiones)   # menú Ayuda al día
         self.ajustes.setValue(AJUSTE_EXTENSION, nuevos.extension)
+        self.ajustes.setValue(AJUSTE_DESCOMPRIMIR, nuevos.descomprimir)
+        self.ajustes.setValue(AJUSTE_DESC_SUBCARPETA, nuevos.desc_subcarpeta)
+        self.ajustes.setValue(AJUSTE_DESC_BORRAR, nuevos.desc_borrar)
+        self.ajustes.setValue(AJUSTE_CONTRASENAS, nuevos.contrasenas)
         if nuevos.extension:
             self._encender_puente()
         else:
@@ -1222,6 +1254,10 @@ class VentanaPrincipal(QMainWindow):
         # no han escrito nada que se vaya a usar (ver actualizador.py).
         self.capturador.detener_todo()
         self.puente.apagar()
+        for hilo in self.descompresiones.values():
+            hilo.cancelar()          # para 7-Zip; lo a medias se borra (carpeta temporal)
+        for hilo in list(self.descompresiones.values()):
+            hilo.wait()
         otros = [h for h in (self.hilo_formatos, self.hilo_version) if h is not None]
         for hilo in [self.hilo_actualizacion, *self.hilos_analisis, *self.capturador.hilos, *otros]:
             _esperar_o_cortar(hilo)
@@ -1693,12 +1729,119 @@ class VentanaPrincipal(QMainWindow):
         self.ventana_ayuda.raise_()
         self.ventana_ayuda.activateWindow()
 
-    @staticmethod
-    def _texto_estado(d: Descarga) -> str:
-        """El texto de la columna Estado: "Completado ✓" si se comprobó su suma SHA-256."""
-        if d.estado == "completada" and d.verificada:
-            return f"{ESTADOS[d.estado]} ✓"
-        return ESTADOS[d.estado]
+    def _texto_estado(self, d: Descarga) -> str:
+        """El texto de la columna Estado: "Completado ✓" si se comprobó su suma SHA-256, y
+        cómo va la descompresión."""
+        texto = ESTADOS[d.estado]
+        if d.estado != "completada":
+            return texto
+        if d.verificada:
+            texto += " ✓"
+        id_descarga = next((i for i, otra in self.descargas.items() if otra is d), None)
+        match d.descompresion:
+            case "esperando":
+                texto += " · esperando las demás partes"
+            case "descomprimiendo":
+                porcentaje = self.porcentaje_descompresion.get(id_descarga, 0)
+                texto = f"Descomprimiendo… {porcentaje}%"
+            case "hecho":
+                texto += " · descomprimido"
+            case "error":
+                texto += " · error al descomprimir"
+        return texto
+
+    # ---- Descomprimir al terminar ----
+
+    def _opciones_descompresion(self) -> OpcionesDescompresion:
+        contrasenas = self.ajustes.value(AJUSTE_CONTRASENAS, "", type=str)
+        return OpcionesDescompresion(
+            subcarpeta=self.ajustes.value(AJUSTE_DESC_SUBCARPETA, True, type=bool),
+            borrar=self.ajustes.value(AJUSTE_DESC_BORRAR, False, type=bool),
+            contrasenas=[c for c in contrasenas.splitlines() if c.strip()])
+
+    def _grupo_de(self, id_descarga: int) -> list[int]:
+        """Las descargas que son partes del mismo comprimido (misma carpeta y mismo nombre
+        de grupo: peli.part1.rar, peli.part2.rar...), esta incluida."""
+        def clave(d: Descarga):
+            nombre = Path(d.ruta).name if d.ruta else (d.nombre or Path(urlparse(d.url).path).name)
+            grupo = clave_de_grupo(nombre)
+            return (str(Path(d.carpeta)), grupo[0]) if grupo else None
+        propia = clave(self.descargas[id_descarga])
+        if propia is None:
+            return [id_descarga]
+        return [i for i, d in self.descargas.items() if clave(d) == propia]
+
+    def _descomprimir_si_toca(self, id_descarga: int, a_mano: bool = False) -> None:
+        """Al completarse una descarga: si es un comprimido y ya están TODAS sus partes,
+        se descomprime; si faltan partes por bajar, queda "esperando"."""
+        d = self.descargas[id_descarga]
+        if not d.ruta or not es_comprimido(Path(d.ruta).name):
+            return
+        if not a_mano and not self.ajustes.value(AJUSTE_DESCOMPRIMIR, True, type=bool):
+            return
+        grupo = self._grupo_de(id_descarga)
+        if any(self.descargas[i].estado != "completada" for i in grupo):
+            self._marcar_descompresion(grupo, "esperando", "")
+            return
+        try:
+            primero, _ = partes_de(Path(d.ruta))
+        except (OSError, ErrorDescompresion) as error:
+            self._marcar_descompresion(grupo, "error", str(error))
+            return
+        if str(primero) in self.descompresiones:
+            return       # ya se está descomprimiendo (lo pidió otra de sus partes)
+        hilo = HiloDescompresion(primero, self._opciones_descompresion())
+        hilo.progreso.connect(lambda p, g=grupo: self._al_progresar_descompresion(g, p))
+        hilo.terminado.connect(lambda r, g=grupo: self._al_descomprimir(g, r))
+        hilo.fallido.connect(lambda m, g=grupo: self._marcar_descompresion(g, "error", m, avisar=True))
+        hilo.finished.connect(lambda c=str(primero): self.descompresiones.pop(c).deleteLater())
+        self.descompresiones[str(primero)] = hilo
+        self._marcar_descompresion(grupo, "descomprimiendo", "")
+        hilo.start()
+
+    def descomprimir_seleccion(self) -> None:
+        d = self._seleccionada()
+        if d is not None:
+            self._descomprimir_si_toca(next(i for i, o in self.descargas.items() if o is d), a_mano=True)
+
+    def _marcar_descompresion(self, grupo: list[int], estado: str, detalle: str,
+                              avisar: bool = False) -> None:
+        for i in grupo:
+            d = self.descargas.get(i)
+            if d is None or d.estado != "completada":
+                continue
+            d.descompresion, d.descompresion_detalle = estado, detalle
+            self.porcentaje_descompresion.pop(i, None)
+            self._repintar_estado(i)
+        if avisar and estado == "error" and grupo and grupo[0] in self.descargas:
+            self._avisar("errores", f"{self.descargas[grupo[0]].nombre}: {detalle}")
+        self.temporizador_guardado.start()
+        self._actualizar_acciones()
+
+    def _al_progresar_descompresion(self, grupo: list[int], porcentaje: int) -> None:
+        for i in grupo:
+            if i in self.descargas:
+                self.porcentaje_descompresion[i] = porcentaje
+                self._repintar_estado(i)
+
+    def _al_descomprimir(self, grupo: list[int], resultado) -> None:
+        borrados = {str(p) for p in resultado.borrados}
+        for i in grupo:
+            d = self.descargas.get(i)
+            if d is not None and d.ruta in borrados:
+                d.ruta = str(resultado.destino)   # "Abrir" abre ya lo descomprimido
+        self._marcar_descompresion(grupo, "hecho", str(resultado.destino))
+        if grupo and grupo[0] in self.descargas:
+            self._avisar("completadas", f"{resultado.destino.name} (descomprimido)")
+
+    def _repintar_estado(self, id_descarga: int) -> None:
+        fila = self._fila_de(id_descarga)
+        if fila is None:
+            return
+        d = self.descargas[id_descarga]
+        item = self.tabla.item(fila, COL_ESTADO)
+        item.setText(self._texto_estado(d))
+        item.setToolTip(d.descompresion_detalle or d.mensaje)
 
     def comprobar_huella(self) -> None:
         d = self._seleccionada()
@@ -1735,6 +1878,9 @@ class VentanaPrincipal(QMainWindow):
         self.accion_copiar_enlace.setEnabled(bool(ids))
         self.accion_ver_progreso.setEnabled(una is not None)
         self.accion_huella.setEnabled(una is not None and una.estado == "completada")
+        self.accion_descomprimir.setEnabled(
+            una is not None and una.estado == "completada" and es_comprimido(Path(una.ruta).name)
+            and Path(una.ruta).is_file() and una.descompresion != "descomprimiendo")
         self.accion_cancelar.setEnabled(bool(cancelables))
         self.accion_quitar.setEnabled(bool(ids))
 

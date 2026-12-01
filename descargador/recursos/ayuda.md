@@ -93,6 +93,19 @@ Con el botón derecho: marcar o desmarcar la selección, **copiar enlaces** (Ctr
 - **Carpetas de un servidor** (las páginas "Index of /…"): se leen también sus **subcarpetas** (hasta 3 niveles) y al descargar se crea **el mismo árbol de carpetas** dentro de una carpeta con el nombre de la del servidor.
 - **Releases de GitHub** (`github.com/usuario/proyecto/releases/tag/v1.0` o `…/releases/latest`): aparecen todos sus archivos con su **tamaño** y su **suma SHA-256**, que se comprueba sola al terminar la descarga.
 
+## Descomprimir al terminar
+
+Cuando termina de bajar un **comprimido** (`.zip`, `.rar`, `.7z`, `.tar`, `.tar.gz`…), el Descargador lo descomprime solo, como JDownloader. Lo hace con **7-Zip**, que va incluido.
+
+- **Archivos partidos en partes** (`peli.part1.rar`, `peli.part2.rar`…, `datos.7z.001`, `.002`…, `viejo.rar` + `viejo.r00`…, `copia.zip` + `copia.z01`…): espera a que estén **todas** bajadas. Mientras tanto, el estado dice **"esperando las demás partes"**.
+- **Dónde:** por defecto, en una **carpeta con el nombre del archivo** (`peli.part1.rar` → carpeta `peli`). Si dentro solo hay una cosa (un vídeo, o una carpeta), la deja tal cual, sin carpetas repetidas. Nunca pisa nada: si ya existe, añade "(1)".
+- **Estado:** *Descomprimiendo… 45%*, y al acabar **"Completado · descomprimido"**. Si falla, **"error al descomprimir"**; pasa el ratón por encima para ver el motivo (contraseña incorrecta, faltan partes, archivo dañado…).
+- **A mano:** botón derecho → **Descomprimir** (también si la opción automática está desactivada, o para repetir).
+- **Contraseñas:** en **Opciones → Descomprimir** puedes escribir tus contraseñas habituales, una por línea. Se prueban solas, una a una. Se guardan en este equipo sin cifrar.
+- **Borrar los comprimidos** al terminar bien: opcional (desactivado de serie). Si se borran, *Abrir archivo* abre ya lo descomprimido.
+
+Todo esto se cambia en **Opciones → Descomprimir**.
+
 ## Sumas de comprobación (SHA-256)
 
 Una **suma de comprobación** (o *huella*, *hash*) es un código que sale del contenido del archivo: si cambia un solo byte, la suma es completamente distinta. Muchas webs publican la suma de sus archivos para que compruebes que lo descargado es **exactamente** lo que publicaron (ni dañado por el camino, ni cambiado por otro).

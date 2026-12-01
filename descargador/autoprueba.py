@@ -94,6 +94,18 @@ def ejecutar(destino: str, url_prueba: str | None, version_yt_dlp: str) -> int:
         servidor.server_close()
         return "el buzón para la extensión se puede abrir"
 
+    def siete_zip():
+        from descargador.motor.descomprimir import buscar_7z
+        ruta = buscar_7z()
+        if ruta is None:
+            raise FileNotFoundError("no se encuentra 7z")
+        salida = subprocess.run([ruta, "i"], capture_output=True, text=True, timeout=30).stdout
+        version = next((l.strip() for l in salida.splitlines() if l.strip().startswith("7-Zip")), "")
+        if "Rar" not in salida:
+            raise RuntimeError("7-Zip no trae el formato RAR (¿falta 7z.dll?)")
+        return version.split(":")[0].strip() + " (con RAR)"
+
+    comprobar("7-Zip", siete_zip)
     comprobar("Extensión del navegador", extension)
     comprobar("Puente con la extensión", puente)
     if url_prueba:

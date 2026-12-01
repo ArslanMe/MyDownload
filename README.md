@@ -29,6 +29,7 @@ Pega un enlace y el programa decide cómo bajarlo:
   - si el programa está cerrado, lo abre (`descargador://`).
   - Habla con el programa por `127.0.0.1:9614`, que solo acepta extensiones (no páginas web).
   - Instalación: *Ayuda → Extensión del navegador…*.
+- **Descomprimir al terminar** (con 7-Zip incluido): `.zip`, `.rar`, `.7z`, `.tar`… y los partidos en partes, cuando están todas. En una carpeta con su nombre, probando tus contraseñas y, si quieres, borrando los comprimidos. También a mano: botón derecho → *Descomprimir*.
 - **Sumas de comprobación**: si se conoce la SHA-256 de un archivo (p. ej. en una Release de GitHub), se comprueba sola al terminar (**Completado ✓**). Y con *Comprobar suma (SHA-256)…* calculas la de cualquier descarga (MD5, SHA-1, SHA-256 o SHA-512) y la comparas con la que publica la web.
 - **Varias conexiones por descarga** (archivos normales): si el servidor lo permite, el archivo se baja en trozos por varias conexiones a la vez (8 por defecto, ajustable de 1 a 16 en la barra). En servidores que limitan la velocidad de cada conexión, va varias veces más rápido.
 - **Reanudar**: una descarga cancelada, cortada o interrumpida al cerrar el programa sigue **por donde iba** con *Reintentar*, sin volver a bajar lo que ya tenía, **también los vídeos**. Antes de continuar un archivo se comprueba que no ha cambiado en el servidor; si cambió, empieza de cero.
@@ -65,7 +66,7 @@ En la pestaña **Releases** del repositorio hay dos formas de conseguirlo (es el
 | Actualizar | Automático: ejecuta el instalador nuevo en silencio | Automático: copia los archivos nuevos encima |
 | Quitarlo | Configuración → Aplicaciones | Borrar la carpeta |
 
-Los dos incluyen Python, FFmpeg y Deno: no hace falta instalar nada más.
+Los dos incluyen Python, FFmpeg, Deno y 7-Zip: no hace falta instalar nada más.
 
 > La primera vez, Windows SmartScreen puede avisar de que el programa "no es reconocido",
 > porque no está firmado digitalmente. Pulsa **Más información → Ejecutar de todas formas**.
@@ -162,6 +163,7 @@ descargador/
 │   ├── capturador.py          Busca enlaces en una página (y en carpetas "Index of" y Releases
 │   │                          de GitHub), agrupa volúmenes y comprueba tamaño/disponibilidad
 │   ├── huellas.py             Sumas de comprobación (SHA-256, SHA-1, MD5, SHA-512)
+│   ├── descomprimir.py        Descomprimir con 7-Zip: contraseñas, volúmenes, sin pisar nada
 │   └── actualizador.py        Actualización automática de yt-dlp
 └── ui/                        Interfaz PySide6
     ├── ventana_principal.py   Ventana, pestañas, tabla de descargas, cola y acciones
@@ -182,6 +184,7 @@ descargador/
     ├── actualizacion.py       Aviso de versión nueva y su descarga
     ├── hilo_capturador.py     Analiza y comprueba enlaces en segundo plano (en paralelo)
     ├── hilo_descarga.py       Cada descarga corre en su propio hilo
+    ├── hilo_descompresion.py  Descomprime en segundo plano (7-Zip)
     ├── hilo_analisis.py       Lee listas en segundo plano
     └── hilo_actualizacion.py  Busca actualizaciones de yt-dlp en segundo plano
 ```
@@ -197,4 +200,4 @@ descargador/
 
 ## Licencias
 
-El `.exe` incluye [FFmpeg](https://ffmpeg.org/) (licencia GPL), [Deno](https://deno.com/) (MIT), [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) y [PySide6/Qt](https://www.qt.io/qt-for-python) (LGPL). Si repartes el programa, respeta sus licencias.
+El `.exe` incluye [FFmpeg](https://ffmpeg.org/) (licencia GPL), [Deno](https://deno.com/) (MIT), [7-Zip](https://www.7-zip.org/) (LGPL, con la restricción de unRAR: no se puede usar su código para crear archivos .rar), [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) y [PySide6/Qt](https://www.qt.io/qt-for-python) (LGPL). Si repartes el programa, respeta sus licencias.
