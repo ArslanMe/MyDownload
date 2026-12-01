@@ -10,9 +10,12 @@ servidor web en miniatura que solo se ve dentro de este PC:
 
   1. Al arrancar, intentamos CONECTARNOS al canal "Descargador-<usuario>".
   2. Si alguien contesta, ya hay una copia abierta: le enviamos "mostrar" (para que
-     traiga su ventana al frente) y esta copia se cierra sin abrir nada.
+     traiga su ventana al frente), esperamos su "ok" y esta copia se cierra sin abrir
+     nada. (Esperar el "ok" importa: en Windows, si colgáramos nada más escribir, la
+     primera copia podría no llegar a leer el mensaje.)
   3. Si nadie contesta, somos la primera: CREAMOS el canal y escuchamos. Cada vez que
-     una copia nueva nos escribe "mostrar", emitimos la señal `mostrar_pedido`.
+     una copia nueva nos escribe "mostrar", contestamos "ok" y emitimos la señal
+     `mostrar_pedido`.
 
 Además, en Windows creamos un "mutex con nombre" (DescargadorEnMarcha). El instalador
 lo busca (AppMutex en instalador.iss) para pedirte que cierres el programa antes de
@@ -26,7 +29,8 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 NOMBRE_MUTEX = "DescargadorEnMarcha"
 ORDEN_MOSTRAR = b"mostrar\n"
-ESPERA_MS = 1000
+RECIBIDO = b"ok\n"
+ESPERA_MS = 2000
 
 
 def nombre_del_canal() -> str:
@@ -55,6 +59,7 @@ class InstanciaUnica(QObject):
             return False
         socket.write(ORDEN_MOSTRAR)
         socket.waitForBytesWritten(ESPERA_MS)
+        socket.waitForReadyRead(ESPERA_MS)      # el "ok" de la primera (o se acaba el tiempo)
         socket.disconnectFromServer()
         return True
 
@@ -74,14 +79,21 @@ class InstanciaUnica(QObject):
     def _al_conectarse(self) -> None:
         while self.servidor.hasPendingConnections():
             socket = self.servidor.nextPendingConnection()
-            # La otra copia escribe nada más conectarse: esperamos su mensaje aquí mismo
-            # (como mucho 1 s, y solo cuando alguien abre otra copia). Así no queda nada
-            # pendiente que Qt tenga que avisarnos más tarde.
-            if socket.canReadLine() or socket.waitForReadyRead(ESPERA_MS):
-                if bytes(socket.readLine()) == ORDEN_MOSTRAR:
-                    self.mostrar_pedido.emit()
-            socket.disconnectFromServer()
-            socket.deleteLater()      # que Qt lo borre cuando termine con él
+            # Leemos cuando llegue el mensaje (puede tardar unos milisegundos). Conectamos
+            # a un MÉTODO (no a una lambda): si este objeto desaparece, Qt corta la
+            # conexión solo y no queda ninguna función apuntando a algo ya borrado.
+            socket.readyRead.connect(self._leer)
+            socket.disconnected.connect(socket.deleteLater)
+            self._leer(socket)        # por si el mensaje ya había llegado
+
+    def _leer(self, socket: QLocalSocket | None = None) -> None:
+        # sender(): el socket que emitió readyRead (cuando nos llama Qt).
+        socket = socket or self.sender()
+        while socket.canReadLine():
+            if bytes(socket.readLine()) == ORDEN_MOSTRAR:
+                socket.write(RECIBIDO)
+                socket.flush()
+                self.mostrar_pedido.emit()
 
     def cerrar(self) -> None:
         if self.servidor is not None:

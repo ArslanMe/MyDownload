@@ -3,9 +3,11 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -57,6 +59,17 @@ def test_sin_exe_no_se_puede_iniciar_con_windows(monkeypatch, tmp_path):
         instalacion.poner_inicio_con_windows(True, tmp_path / "x.exe")
 
 
+# La segunda copia, en OTRO proceso (como en la vida real): sale con 0 si encontró a la
+# primera y con 1 si no.
+SEGUNDA_COPIA = """
+import sys
+from PySide6.QtCore import QCoreApplication
+from descargador.ui.instancia import InstanciaUnica
+app = QCoreApplication([])
+sys.exit(0 if InstanciaUnica(sys.argv[1]).avisar_a_la_primera() else 1)
+"""
+
+
 def test_una_sola_copia(app):
     nombre = f"DescargadorPrueba-{uuid.uuid4().hex}"
     primera = InstanciaUnica(nombre)
@@ -65,12 +78,13 @@ def test_una_sola_copia(app):
     pedidos = []
     primera.mostrar_pedido.connect(lambda: pedidos.append(1))
 
-    segunda = InstanciaUnica(nombre)
-    assert segunda.avisar_a_la_primera()            # la segunda encuentra a la primera
-    for _ in range(100):                            # dejamos que la primera lea el aviso
-        app.processEvents()
-        if pedidos:
-            break
-        time.sleep(0.02)
-    assert pedidos == [1]
+    raiz = Path(__file__).resolve().parent.parent
+    segunda = subprocess.Popen([sys.executable, "-c", SEGUNDA_COPIA, nombre], cwd=raiz)
+    limite = time.monotonic() + 30
+    while segunda.poll() is None and time.monotonic() < limite:
+        app.processEvents()                         # la primera atiende a la segunda
+        time.sleep(0.01)
+    app.processEvents()
+    assert segunda.returncode == 0                  # la segunda encontró a la primera
+    assert pedidos == [1]                           # y la primera recibió "mostrar"
     primera.cerrar()
