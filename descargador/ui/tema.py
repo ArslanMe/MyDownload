@@ -15,9 +15,10 @@ en modo "Automático" el programa cambia en el momento, sin reiniciar.
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import QApplication
+from descargador.idioma import N_
 
 AUTOMATICO, CLARO, OSCURO = "automatico", "claro", "oscuro"
-TEMAS = {AUTOMATICO: "Automático (como Windows)", CLARO: "Claro", OSCURO: "Oscuro"}
+TEMAS = {AUTOMATICO: N_("Automático (como Windows)"), CLARO: N_("Claro"), OSCURO: N_("Oscuro")}
 
 
 def paleta_oscura() -> QPalette:

@@ -27,6 +27,8 @@ AppPublisherURL=https://github.com/ArslanMe/MyDownload
 AppSupportURL=https://github.com/ArslanMe/MyDownload/issues
 AppUpdatesURL=https://github.com/ArslanMe/MyDownload/releases
 VersionInfoVersion={#Version}
+; Elige solo el idioma del asistente según Windows; solo pregunta si no encaja ninguno.
+ShowLanguageDialog=auto
 
 ; Permisos: por defecto instala SOLO PARA TI, sin pedir administrador (PrivilegesRequired=
 ; lowest), en %LOCALAPPDATA%\Programs\Descargador. Así el propio programa puede
@@ -66,12 +68,22 @@ AppMutex=DescargadorEnMarcha
 CloseApplications=no
 
 [Languages]
+; El asistente sale en el idioma de Windows: español si Windows está en español; si no,
+; en inglés (el primero de la lista es el que se usa cuando no encaja ninguno).
+Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+
+[CustomMessages]
+; Nuestros propios textos, en cada idioma ("en." para inglés, "es." para español).
+en.TareaInicio=Start Descargador with Windows (hidden in the tray)
+es.TareaInicio=Iniciar el Descargador con Windows (escondido en la bandeja)
+en.GrupoOpciones=Options:
+es.GrupoOpciones=Opciones:
 
 [Tasks]
 ; Casillas que el asistente ofrece. "unchecked" = vienen desmarcadas.
 Name: "escritorio"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "inicio"; Description: "Iniciar el Descargador con Windows (escondido en la bandeja)"; GroupDescription: "Opciones:"; Flags: unchecked
+Name: "inicio"; Description: "{cm:TareaInicio}"; GroupDescription: "{cm:GrupoOpciones}"; Flags: unchecked
 
 [InstallDelete]
 ; Antes de copiar la versión nueva, borramos la carpeta interna de la anterior: así no se

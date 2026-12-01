@@ -589,3 +589,85 @@ def test_opcion_de_la_extension_enciende_y_apaga(ventana, monkeypatch):
         ventana.abrir_opciones()
     assert llamadas == ["encender", "apagar"]
     assert QSettings().value(vp.AJUSTE_EXTENSION, type=bool) is False
+
+
+# --------------------------------------------------------------------------------------
+# Descomprimir al terminar
+# --------------------------------------------------------------------------------------
+
+@pytest.fixture
+def web_de_archivos(tmp_path):
+    """Un servidor web sencillo que sirve una carpeta (como cualquier web de descargas)."""
+    import threading
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    carpeta = tmp_path / "web"
+    carpeta.mkdir()
+    manejador = partial(SimpleHTTPRequestHandler, directory=str(carpeta))
+    manejador.func.log_message = lambda *a: None
+    s = ThreadingHTTPServer(("127.0.0.1", 0), manejador)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield carpeta, f"http://127.0.0.1:{s.server_address[1]}"
+    s.shutdown()
+
+
+@pytest.mark.skipif(__import__("descargador.motor.descomprimir", fromlist=["x"]).buscar_7z() is None,
+                    reason="hace falta 7-Zip")
+def test_descomprime_al_terminar_todas_las_partes(ventana, web_de_archivos):
+    import random
+
+    from test_descomprimir import comprimir
+
+    carpeta_web, base = web_de_archivos
+    video = random.Random(5).randbytes(250_000)
+    comprimir(carpeta_web / "pelicula.7z", {"pelicula.mkv": video}, "-pclave", "-v100k")
+    partes = sorted(p.name for p in carpeta_web.glob("pelicula.7z.*"))
+    assert len(partes) == 3
+    ajustes = QSettings()
+    ajustes.setValue(vp.AJUSTE_CONTRASENAS, "otra\nclave")
+    ajustes.setValue(vp.AJUSTE_DESC_BORRAR, True)
+    formato = ventana.selector_formato.currentData()
+    ventana.selector_simultaneas.setValue(1)     # de una en una: la primera termina sola
+    for nombre in partes:
+        ventana._encolar(nombre, f"{base}/{nombre}", ventana.carpeta, formato, directo=True)
+    ids = sorted(ventana.descargas)[-3:]
+    primera = ventana.descargas[ids[0]]
+    esperar(lambda: primera.estado == "completada")
+    QApplication.processEvents()
+    assert primera.descompresion == "esperando"
+    assert "esperando las demás partes" in estado(ventana, ids[0])
+    esperar(lambda: all(ventana.descargas[i].descompresion == "hecho" for i in ids), segundos=30)
+    assert (ventana.carpeta / "pelicula.mkv").read_bytes() == video
+    assert not list(ventana.carpeta.glob("pelicula.7z.*"))          # partes borradas
+    assert estado(ventana, ids[0]) == "Completado · descomprimido"
+    assert primera.ruta == str(ventana.carpeta / "pelicula.mkv")    # "Abrir" abre el vídeo
+
+
+@pytest.mark.skipif(__import__("descargador.motor.descomprimir", fromlist=["x"]).buscar_7z() is None,
+                    reason="hace falta 7-Zip")
+def test_descomprimir_a_mano_y_error(ventana, web_de_archivos):
+    import zipfile
+
+    carpeta_web, base = web_de_archivos
+    with zipfile.ZipFile(carpeta_web / "docs.zip", "w") as z:
+        z.writestr("a.txt", "uno")
+        z.writestr("b.txt", "dos")
+    (carpeta_web / "roto.zip").write_bytes(b"PK\x03\x04 no soy un zip" * 20)
+    QSettings().setValue(vp.AJUSTE_DESCOMPRIMIR, False)            # automático desactivado
+    id_ = descargar(ventana, f"{base}/docs.zip")
+    esperar(lambda: ventana.descargas[id_].estado == "completada")
+    QApplication.processEvents()
+    assert ventana.descargas[id_].descompresion == ""             # no lo ha tocado
+    ventana.tabla.selectRow(ventana._fila_de(id_))
+    assert ventana.accion_descomprimir.isEnabled()
+    ventana.accion_descomprimir.trigger()
+    esperar(lambda: ventana.descargas[id_].descompresion == "hecho")
+    assert (ventana.carpeta / "docs" / "b.txt").read_text() == "dos"
+
+    QSettings().setValue(vp.AJUSTE_DESCOMPRIMIR, True)
+    id_roto = descargar(ventana, f"{base}/roto.zip")
+    esperar(lambda: ventana.descargas[id_roto].descompresion == "error")
+    assert estado(ventana, id_roto) == "Completado · error al descomprimir"
+    item = ventana.tabla.item(ventana._fila_de(id_roto), vp.COL_ESTADO)
+    assert item.toolTip()                                          # el motivo, al pasar el ratón

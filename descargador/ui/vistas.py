@@ -17,9 +17,11 @@ from collections import Counter
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHeaderView, QTreeWidget, QTreeWidgetItem
+from descargador.idioma import N_, tr
 
 # (clave interna, título visible). La clave es la que usa el capturador.
-GRUPOS = [("tipo", "Tipos de archivo"), ("servidor", "Servidores"), ("estado", "Disponibilidad")]
+GRUPOS = [("tipo", N_("Tipos de archivo")), ("servidor", N_("Servidores")),
+          ("estado", N_("Disponibilidad"))]
 
 
 class PanelVistas(QTreeWidget):
@@ -27,7 +29,7 @@ class PanelVistas(QTreeWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setHeaderLabels(["Vistas", "Nº"])
+        self.setHeaderLabels([tr("Vistas"), "Nº"])
         self.setRootIsDecorated(False)       # sin flechitas de desplegar: siempre abierto
         self.header().setStretchLastSection(False)
         self.header().setSectionResizeMode(0, QHeaderView.Stretch)
@@ -48,7 +50,7 @@ class PanelVistas(QTreeWidget):
         for clave, titulo in GRUPOS:
             if not conteos[clave]:
                 continue
-            grupo = QTreeWidgetItem([titulo])
+            grupo = QTreeWidgetItem([tr(titulo)])
             grupo.setFlags(grupo.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
             fuente = grupo.font(0)
             fuente.setBold(True)
@@ -56,7 +58,8 @@ class PanelVistas(QTreeWidget):
             self.addTopLevelItem(grupo)
             # most_common() ordena de más a menos frecuente, como JDownloader.
             for valor, cantidad in conteos[clave].most_common():
-                fila = QTreeWidgetItem([valor, str(cantidad)])
+                # tr(valor): los tipos y estados se traducen; un servidor se queda igual.
+                fila = QTreeWidgetItem([tr(valor), str(cantidad)])
                 fila.setFlags(fila.flags() | Qt.ItemIsUserCheckable)
                 fila.setData(0, Qt.UserRole, (clave, valor))
                 fila.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)

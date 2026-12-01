@@ -34,6 +34,7 @@ import sys
 from pathlib import Path
 
 from descargador.entorno import EMPAQUETADO
+from descargador.idioma import tr
 
 # La carpeta del .exe (None si corremos con "python main.py").
 CARPETA_PROGRAMA = Path(sys.executable).parent if EMPAQUETADO else None
@@ -76,7 +77,7 @@ def poner_inicio_con_windows(activar: bool, exe: Path) -> None:
     """Apunta (o borra) el programa en la lista de "abrir al iniciar sesión".
     Lanza OSError si el registro no se deja tocar (lo decide quien llama)."""
     if not INICIO_DISPONIBLE:
-        raise OSError("«Iniciar con Windows» solo funciona con Descargador.exe")
+        raise OSError(tr("«Iniciar con Windows» solo funciona con Descargador.exe"))
     import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, CLAVE_INICIO) as clave:
         if activar:

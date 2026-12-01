@@ -7,6 +7,7 @@ principal, igual que hacen los hilos de descarga.
 from PySide6.QtCore import QObject, Signal
 
 from descargador.puente import PUERTO, ServidorPuente
+from descargador.idioma import tr
 
 
 class PuenteQt(QObject):
@@ -29,7 +30,8 @@ class PuenteQt(QObject):
             # emit() desde el hilo del servidor: Qt lo pone en cola para el principal.
             self.servidor = ServidorPuente(self.pedido.emit, puerto).arrancar()
         except OSError as error:
-            return f"No se pudo usar el puerto {puerto}: {error.strerror or error}"
+            return tr("No se pudo usar el puerto {puerto}: {error}", puerto=puerto,
+                      error=error.strerror or error)
         return None
 
     def apagar(self) -> None:

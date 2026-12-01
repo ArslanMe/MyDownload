@@ -5,6 +5,14 @@
 const $ = (id) => document.getElementById(id);
 const pedir = (mensaje) => chrome.runtime.sendMessage(mensaje);
 const TODAS_LAS_WEBS = { origins: ["<all_urls>"] };
+const texto = (clave, ...valores) => chrome.i18n.getMessage(clave, valores);
+
+// Cada elemento con el atributo data-i18n recibe el texto de esa clave, en el idioma del
+// navegador.
+for (const elemento of document.querySelectorAll("[data-i18n]")) {
+  elemento.textContent = texto(elemento.dataset.i18n);
+}
+document.documentElement.lang = chrome.i18n.getUILanguage();
 
 async function pestanaActual() {
   const [pestana] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -15,8 +23,8 @@ async function mostrarEstado() {
   const estado = await pedir({ tipo: "estado" });
   $("punto").className = estado ? "si" : "no";
   $("texto").textContent = estado
-    ? `Conectado con el Descargador ${estado.version}`
-    : "El Descargador no está abierto";
+    ? texto("estado_conectado", estado.version)
+    : texto("estado_cerrado");
   $("abrir").hidden = Boolean(estado);
 }
 
@@ -27,7 +35,7 @@ async function mostrarPermiso() {
 }
 
 $("abrir").addEventListener("click", async () => {
-  $("texto").textContent = "Abriendo el Descargador…";
+  $("texto").textContent = texto("abriendo");
   await pedir({ tipo: "abrir", pestana: await pestanaActual() });
   await mostrarEstado();
 });

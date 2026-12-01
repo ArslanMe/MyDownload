@@ -1,0 +1,74 @@
+{
+  "nombre": {
+    "message": "Descargador"
+  },
+  "descripcion": {
+    "message": "Envía enlaces, vídeos y descargas al programa Descargador de Windows."
+  },
+  "menu_enlace": {
+    "message": "Descargar enlace con el Descargador"
+  },
+  "menu_medio": {
+    "message": "Descargar con el Descargador"
+  },
+  "menu_seleccion": {
+    "message": "Capturar los enlaces seleccionados"
+  },
+  "menu_pagina": {
+    "message": "Capturar los enlaces de esta página"
+  },
+  "menu_pagina_descargar": {
+    "message": "Descargar esta página (vídeo) con el Descargador"
+  },
+  "no_hay_enlaces": {
+    "message": "No hay enlaces que enviar."
+  },
+  "no_conecta": {
+    "message": "No se pudo conectar con el Descargador. ¿Está instalado? Ábrelo y prueba otra vez."
+  },
+  "no_acepto": {
+    "message": "El Descargador no aceptó los enlaces: $1"
+  },
+  "no_enviar": {
+    "message": "No se pudo enviar: $1"
+  },
+  "no_leer_pagina": {
+    "message": "No se pueden leer los enlaces de esta página: $1"
+  },
+  "no_descargable": {
+    "message": "Esta página no se puede descargar."
+  },
+  "estado_comprobando": {
+    "message": "Comprobando…"
+  },
+  "estado_conectado": {
+    "message": "Conectado con el Descargador $1"
+  },
+  "estado_cerrado": {
+    "message": "El Descargador no está abierto"
+  },
+  "abriendo": {
+    "message": "Abriendo el Descargador…"
+  },
+  "boton_abrir": {
+    "message": "Abrir el Descargador"
+  },
+  "boton_permiso": {
+    "message": "Dar permiso para leer las páginas"
+  },
+  "boton_descargar": {
+    "message": "Descargar esta página (vídeo)"
+  },
+  "boton_capturar": {
+    "message": "Capturar los enlaces de esta página"
+  },
+  "interceptar": {
+    "message": "Enviar al Descargador las descargas del navegador"
+  },
+  "interceptar_nota": {
+    "message": "Solo si el programa está abierto; si no, las baja el navegador."
+  },
+  "nota_menu": {
+    "message": "También en el botón derecho, sobre enlaces, vídeos e imágenes."
+  }
+}

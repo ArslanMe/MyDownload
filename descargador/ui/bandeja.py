@@ -11,6 +11,7 @@ entonces el programa se comporta como antes (cerrar = salir).
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+from descargador.idioma import tr
 
 
 class Bandeja(QSystemTrayIcon):
@@ -21,20 +22,20 @@ class Bandeja(QSystemTrayIcon):
         super().__init__(icono, padre)
 
         menu = QMenu()
-        abrir = menu.addAction("Abrir Descargador")
+        abrir = menu.addAction(tr("Abrir Descargador"))
         abrir.triggered.connect(self.mostrar_ventana)
         menu.addSeparator()
         for accion in acciones_extra:       # p. ej. "Limitar velocidad": la misma QAction
             menu.addAction(accion)           # que en la barra, así van siempre a la par
         menu.addSeparator()
-        menu.addAction("Salir").triggered.connect(self.salir)
+        menu.addAction(tr("Salir")).triggered.connect(self.salir)
         # Guardamos el menú en el objeto: si solo fuera una variable local, Python lo
         # borraría al terminar __init__ y el menú desaparecería.
         self.menu = menu
         self.setContextMenu(menu)
 
         self.activated.connect(self._al_activar)
-        self.setToolTip("Descargador")
+        self.setToolTip(tr("Descargador"))
 
     def _al_activar(self, motivo: QSystemTrayIcon.ActivationReason) -> None:
         # Trigger = clic izquierdo; DoubleClick = doble clic. El derecho abre el menú.

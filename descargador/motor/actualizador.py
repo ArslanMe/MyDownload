@@ -31,6 +31,7 @@ from pathlib import Path
 
 from descargador.config import CARPETA_DATOS
 from descargador.entorno import CARPETA_INCLUIDA
+from descargador.idioma import tr
 
 CARPETA = CARPETA_DATOS / "yt-dlp"
 ARCHIVO_ESTADO = CARPETA / "estado.json"   # qué versión descargamos y en qué archivos
@@ -156,13 +157,14 @@ def _descargar_wheel(paquete: str, datos: dict) -> Path:
     # por completo. PyPI nos la da, así detectamos descargas corruptas o incompletas.
     if _sha256(temporal) != wheel["digests"]["sha256"]:
         temporal.unlink()
-        raise ValueError(f"La huella de {wheel['filename']} no coincide; descarga descartada")
+        raise ValueError(tr("La huella de {archivo} no coincide; descarga descartada",
+                            archivo=wheel["filename"]))
 
     modulo = MODULOS[paquete]
     with zipfile.ZipFile(temporal) as zip_:
         if f"{modulo}/__init__.py" not in zip_.namelist():
             temporal.unlink()
-            raise ValueError(f"{wheel['filename']} no contiene {modulo}")
+            raise ValueError(tr("{archivo} no contiene {modulo}", archivo=wheel["filename"], modulo=modulo))
 
     os.replace(temporal, destino)  # renombrado "atómico": o se hace entero o no se hace
     return destino

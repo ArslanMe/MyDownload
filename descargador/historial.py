@@ -13,18 +13,19 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
 from descargador.config import CARPETA_DATOS
+from descargador.idioma import N_
 
 ARCHIVO = CARPETA_DATOS / "descargas.json"
 
 # Estados posibles de una descarga y el texto que ve el usuario.
 ESTADOS = {
-    "en_cola": "En cola",
-    "activa": "Conectando…",
-    "completada": "Completado",
-    "error": "Error",
-    "cancelada": "Cancelada",
-    "detenida": "Detenida",       # estaba pendiente cuando se cerró el programa
-    "esperando": "Reintento…",    # falló y se reintentará sola dentro de un rato
+    "en_cola": N_("En cola"),
+    "activa": N_("Conectando…"),
+    "completada": N_("Completado"),
+    "error": N_("Error"),
+    "cancelada": N_("Cancelada"),
+    "detenida": N_("Detenida"),       # estaba pendiente cuando se cerró el programa
+    "esperando": N_("Reintento…"),    # falló y se reintentará sola dentro de un rato
 }
 # Las que se pueden volver a lanzar con "Reintentar".
 REINTENTABLES = {"error", "cancelada", "detenida", "esperando"}
@@ -59,6 +60,10 @@ class Descarga:
     # solo sirven el archivo si vienes de su página. Las COOKIES no se guardan aquí, a
     # propósito: son tu sesión y no deben quedarse en un archivo (ver ventana._iniciar).
     referer: str = ""
+    # Descomprimir al terminar: "" (no toca), "esperando" (faltan otras partes),
+    # "descomprimiendo", "hecho" o "error". El detalle: dónde quedó, o qué falló.
+    descompresion: str = ""
+    descompresion_detalle: str = ""
 
 
 def cargar() -> list[Descarga]:
@@ -78,6 +83,8 @@ def cargar() -> list[Descarga]:
             # Lo que estaba pendiente al cerrar NO arranca solo al abrir: queda
             # "Detenida" y el usuario decide cuándo seguir con "Reintentar".
             d.estado = "detenida"
+        if d.descompresion == "descomprimiendo":
+            d.descompresion = ""     # se cerró a medias: se puede repetir con "Descomprimir"
         descargas.append(d)
     return descargas
 

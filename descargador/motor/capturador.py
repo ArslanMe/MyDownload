@@ -20,24 +20,26 @@ from urllib.parse import unquote, urldefrag, urljoin, urlparse
 from descargador.motor import archivo
 from descargador.motor.descarga import es_sitio_de_video, id_de_video, info_de_video
 from descargador.motor.listas import leer_lista, tipo_enlace
+from descargador.idioma import N_, tr
 
 # Tipos de archivo según su extensión. Es lo que verá el usuario en la columna "Tipo".
 TIPOS = {
-    "Vídeo": {"mp4", "mkv", "webm", "avi", "mov", "wmv", "flv", "m4v", "mpg", "mpeg", "3gp", "ts"},
-    "Audio": {"mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma"},
-    "Documento": {"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
+    N_("Vídeo"): {"mp4", "mkv", "webm", "avi", "mov", "wmv", "flv", "m4v", "mpg", "mpeg", "3gp", "ts"},
+    N_("Audio"): {"mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma"},
+    N_("Documento"): {"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
                   "txt", "rtf", "csv", "epub", "mobi"},
-    "Imagen": {"jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "ico", "tif", "tiff", "avif"},
-    "Comprimido": {"zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "iso", "cab"},
-    "Ejecutable": {"exe", "msi", "msix", "appx", "bat", "cmd", "apk", "dmg", "deb", "rpm",
+    N_("Imagen"): {"jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "ico", "tif", "tiff", "avif"},
+    N_("Comprimido"): {"zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "iso", "cab"},
+    N_("Ejecutable"): {"exe", "msi", "msix", "appx", "bat", "cmd", "apk", "dmg", "deb", "rpm",
                    "appimage", "jar"},
-    "Subtítulo": {"srt", "vtt", "ass", "ssa", "sub"},
+    N_("Subtítulo"): {"srt", "vtt", "ass", "ssa", "sub"},
 }
 # Al revés: extensión -> tipo ({"mp4": "Vídeo", "pdf": "Documento", ...}).
 # Es un "dict comprehension": un bucle que construye un diccionario en una línea.
 TIPO_DE_EXTENSION = {ext: tipo for tipo, exts in TIPOS.items() for ext in exts}
-TIPO_VIDEO_WEB = "Vídeo web"   # p. ej. un enlace de YouTube: lo baja yt-dlp
-TIPO_OTRO = "Otro"
+TIPO_VIDEO_WEB = N_("Vídeo web")   # p. ej. un enlace de YouTube: lo baja yt-dlp
+TIPO_OTRO = N_("Otro")
+TIPO_ARCHIVO = N_("Archivo")       # cualquier archivo de una Release o de una carpeta
 
 MAX_HTML = 5 * 1024 * 1024     # no leemos páginas de más de 5 MB
 TIEMPO_COMPROBACION = 15       # segundos de espera por cada comprobación
@@ -204,7 +206,7 @@ def _capturar_release(dueno: str, repo: str, etiqueta: str | None) -> Captura:
         if digest.startswith("sha256:"):
             enlace.huella = digest.removeprefix("sha256:")
         if enlace.tipo == TIPO_OTRO:
-            enlace.tipo = "Archivo"       # en una Release todo es descargable, aunque sea raro
+            enlace.tipo = TIPO_ARCHIVO    # en una Release todo es descargable, aunque sea raro
         enlaces.append(enlace)
     titulo = f"{repo} {datos.get('tag_name') or etiqueta or ''}".strip()
     return Captura(titulo, enlaces)
@@ -250,7 +252,7 @@ def _capturar_carpeta(url: str, lector: "_LectorDeEnlaces") -> Captura:
                 continue
             enlace = _enlace_archivo(absoluto)
             if enlace.tipo == TIPO_OTRO:
-                enlace.tipo = "Archivo"   # en una carpeta, todo archivo es descargable
+                enlace.tipo = TIPO_ARCHIVO   # en una carpeta, todo archivo es descargable
             enlace.carpeta_relativa = relativa
             if relativa:
                 enlace.nombre = f"{relativa}/{enlace.nombre}"   # se ve en qué subcarpeta está
@@ -396,12 +398,13 @@ def parece_descargable(url: str) -> bool:
 
 
 def estado_de(enlace: Enlace) -> str:
-    """Texto de disponibilidad para agrupar en el panel Vistas."""
+    """Texto de disponibilidad para agrupar en el panel Vistas (en español: la interfaz
+    lo traduce al mostrarlo, con tr())."""
     if enlace.ya_en_lista:
-        return "Ya en tu lista"
+        return N_("Ya en tu lista")
     if enlace.disponible is None:
-        return "Sin comprobar"
-    return "En línea" if enlace.disponible else "Fuera de línea"
+        return N_("Sin comprobar")
+    return N_("En línea") if enlace.disponible else N_("Fuera de línea")
 
 
 # --------------------------------------------------------------------------
@@ -426,7 +429,8 @@ def comprobar(enlace: Enlace) -> Enlace:
         with respuesta:
             _rellenar_con_cabeceras(enlace, respuesta)
     except HTTPError as error:
-        enlace.disponible, enlace.detalle = False, f"Error {error.code}: {error.reason}"
+        enlace.disponible, enlace.detalle = False, tr("Error {codigo}: {motivo}",
+                                                      codigo=error.code, motivo=error.reason)
     except OSError as error:  # sin conexión, nombre de servidor que no existe, tiempo agotado...
         enlace.disponible, enlace.detalle = False, str(getattr(error, "reason", error))
     return enlace

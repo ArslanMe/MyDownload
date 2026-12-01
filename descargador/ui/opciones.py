@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
+    QRadioButton,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -24,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from descargador.motor.descarga import NAVEGADORES
 from descargador.ui.tema import TEMAS
+from descargador.idioma import IDIOMAS, tr
 
 
 @dataclass
@@ -45,85 +48,102 @@ class ValoresOpciones:
     # "python main.py" no se puede: solo con Descargador.exe).
     iniciar_con_windows: bool | None = None
     extension: bool = True   # recibir enlaces de la extensión del navegador
+    descomprimir: bool = True       # descomprimir .zip, .rar, .7z... al terminar
+    desc_subcarpeta: bool = True    # en una carpeta con su nombre (si no, al lado)
+    desc_borrar: bool = False       # borrar los comprimidos si todo fue bien
+    contrasenas: str = ""           # una por línea, para los comprimidos con contraseña
+    idioma: str = "automatico"      # "automatico" (el de Windows), "es" o "en"
 
 
 class DialogoOpciones(QDialog):
     def __init__(self, valores: ValoresOpciones, padre=None) -> None:
         super().__init__(padre)
-        self.setWindowTitle("Opciones")
+        self.setWindowTitle(tr("Opciones"))
 
         # --- Reintentos ---
         self.reintentos = QSpinBox()
         self.reintentos.setRange(0, 10)
         self.reintentos.setValue(valores.reintentos)
         # setSpecialValueText: lo que se muestra en lugar del valor mínimo (aquí, 0).
-        self.reintentos.setSpecialValueText("Desactivados")
+        self.reintentos.setSpecialValueText(tr("Desactivados"))
         self.espera = QSpinBox()
         self.espera.setRange(5, 3600)
         self.espera.setSuffix(" s")
         self.espera.setValue(valores.espera)
 
-        grupo_reintentos = QGroupBox("Reintentos automáticos")
+        grupo_reintentos = QGroupBox(tr("Reintentos automáticos"))
         # QFormLayout: el diseño típico de formulario, "etiqueta: control" por filas.
         formulario = QFormLayout(grupo_reintentos)
-        formulario.addRow("Reintentos por descarga:", self.reintentos)
-        formulario.addRow("Esperar antes de reintentar:", self.espera)
-        nota = QLabel("Si una descarga falla por un corte o un error del servidor, se vuelve a "
+        formulario.addRow(tr("Reintentos por descarga:"), self.reintentos)
+        formulario.addRow(tr("Esperar antes de reintentar:"), self.espera)
+        nota = QLabel(tr("Si una descarga falla por un corte o un error del servidor, se vuelve a "
                       "intentar sola, siguiendo por donde iba. Los errores que no se arreglan "
-                      "solos (enlace inexistente, vídeo privado…) no se reintentan.")
+                      "solos (enlace inexistente, vídeo privado…) no se reintentan."))
         nota.setWordWrap(True)
         formulario.addRow(nota)
 
         # --- Limitador ---
-        self.limitar = QCheckBox("Limitar la velocidad de todas las descargas juntas")
+        self.limitar = QCheckBox(tr("Limitar la velocidad de todas las descargas juntas"))
         self.limitar.setChecked(valores.limitar)
         self.limite = QSpinBox()
         self.limite.setRange(16, 1_000_000)   # _ separa miles: 1_000_000 = 1000000
         self.limite.setSingleStep(128)
-        self.limite.setSuffix(" KB/s")
+        self.limite.setSuffix(tr(" KB/s"))
         self.limite.setValue(valores.limite_kb)
         self.limite.setEnabled(valores.limitar)
         # Al marcar o desmarcar la casilla, se activa o desactiva el campo de velocidad.
         self.limitar.toggled.connect(self.limite.setEnabled)
 
-        grupo_limite = QGroupBox("Limitador de velocidad")
+        grupo_limite = QGroupBox(tr("Limitador de velocidad"))
         formulario = QFormLayout(grupo_limite)
         formulario.addRow(self.limitar)
-        formulario.addRow("Velocidad máxima:", self.limite)
-        nota = QLabel("Útil para seguir navegando o en videollamadas mientras descargas. "
+        formulario.addRow(tr("Velocidad máxima:"), self.limite)
+        nota = QLabel(tr("Útil para seguir navegando o en videollamadas mientras descargas. "
                       "Un buen punto de partida: dos tercios de la velocidad de tu conexión "
-                      "(1 MB/s ≈ 1024 KB/s).")
+                      "(1 MB/s ≈ 1024 KB/s)."))
         nota.setWordWrap(True)
         formulario.addRow(nota)
 
         # --- Apariencia y bandeja ---
+        self.idioma = QComboBox()
+        self.idioma.addItem(tr("Automático (como Windows)"), "automatico")
+        for codigo, nombre in IDIOMAS.items():
+            self.idioma.addItem(nombre, codigo)      # cada idioma, en su propio idioma
+        self.idioma.setCurrentIndex(max(0, self.idioma.findData(valores.idioma)))
         self.tema = QComboBox()
         for clave, texto in TEMAS.items():
-            self.tema.addItem(texto, clave)
+            self.tema.addItem(tr(texto), clave)
         self.tema.setCurrentIndex(list(TEMAS).index(valores.tema))
-        self.bandeja = QCheckBox("Al cerrar la ventana, seguir en la bandeja (junto al reloj)")
+        self.bandeja = QCheckBox(tr("Al cerrar la ventana, seguir en la bandeja (junto al reloj)"))
         self.bandeja.setChecked(valores.bandeja)
-        self.avisar = QCheckBox("Avisar cuando termine o falle cada descarga")
+        self.avisar = QCheckBox(tr("Avisar cuando termine o falle cada descarga"))
         self.avisar.setChecked(valores.avisar)
 
-        self.buscar_versiones = QCheckBox("Al abrir, comprobar si hay una versión nueva del programa")
+        self.buscar_versiones = QCheckBox(tr("Al abrir, comprobar si hay una versión nueva del programa"))
         self.buscar_versiones.setChecked(valores.buscar_versiones)
-        self.iniciar_con_windows = QCheckBox("Iniciar con Windows (escondido en la bandeja)")
+        self.iniciar_con_windows = QCheckBox(tr("Iniciar con Windows (escondido en la bandeja)"))
         self.iniciar_con_windows.setChecked(bool(valores.iniciar_con_windows))
         if valores.iniciar_con_windows is None:
             self.iniciar_con_windows.setEnabled(False)
-            self.iniciar_con_windows.setToolTip("Solo con Descargador.exe (no desde el código fuente)")
+            self.iniciar_con_windows.setToolTip(tr("Solo con Descargador.exe (no desde el código fuente)"))
 
-        self.extension = QCheckBox("Recibir enlaces de la extensión del navegador")
+        self.extension = QCheckBox(tr("Recibir enlaces de la extensión del navegador"))
         self.extension.setChecked(valores.extension)
-        self.extension.setToolTip("Escucha en 127.0.0.1 (solo dentro de este PC). Para "
-                                  "instalar la extensión: Ayuda → Extensión del navegador…")
-        grupo_navegador = QGroupBox("Navegador")
+        self.extension.setToolTip(tr("Escucha en 127.0.0.1 (solo dentro de este PC). Para "
+                                  "instalar la extensión: Ayuda → Extensión del navegador…"))
+        grupo_navegador = QGroupBox(tr("Navegador"))
         QFormLayout(grupo_navegador).addRow(self.extension)
 
-        grupo_aspecto = QGroupBox("Apariencia y bandeja")
+        grupo_aspecto = QGroupBox(tr("Apariencia y bandeja"))
         formulario = QFormLayout(grupo_aspecto)
-        formulario.addRow("Tema:", self.tema)
+        formulario.addRow(tr("Tema:"), self.tema)
+        formulario.addRow(tr("Idioma:"), self.idioma)
+        self.aviso_idioma = QLabel(tr("El idioma cambia la próxima vez que abras el programa."))
+        self.aviso_idioma.setWordWrap(True)
+        self.aviso_idioma.setVisible(False)
+        self.idioma.currentIndexChanged.connect(
+            lambda: self.aviso_idioma.setVisible(self.idioma.currentData() != valores.idioma))
+        formulario.addRow(self.aviso_idioma)
         formulario.addRow(self.bandeja)
         formulario.addRow(self.avisar)
         formulario.addRow(self.buscar_versiones)
@@ -132,36 +152,66 @@ class DialogoOpciones(QDialog):
         # --- Vídeos ---
         self.navegador = QComboBox()
         for clave, texto in NAVEGADORES.items():
-            self.navegador.addItem(texto, clave)
+            self.navegador.addItem(tr(texto), clave)
         self.navegador.setCurrentIndex(list(NAVEGADORES).index(valores.navegador)
                                        if valores.navegador in NAVEGADORES else 0)
-        self.subtitulos = QCheckBox("Descargar subtítulos")
+        self.subtitulos = QCheckBox(tr("Descargar subtítulos"))
         self.subtitulos.setChecked(valores.subtitulos)
         self.idiomas = QLineEdit(valores.idiomas)
         self.idiomas.setPlaceholderText("es,en")
-        self.idiomas.setToolTip("Códigos de idioma separados por comas: es, en, fr, pt…")
-        self.incrustar = QCheckBox("Incrustarlos en el vídeo (si no, se guardan como .srt al lado)")
+        self.idiomas.setToolTip(tr("Códigos de idioma separados por comas: es, en, fr, pt…"))
+        self.incrustar = QCheckBox(tr("Incrustarlos en el vídeo (si no, se guardan como .srt al lado)"))
         self.incrustar.setChecked(valores.incrustar)
         for control in (self.idiomas, self.incrustar):
             control.setEnabled(valores.subtitulos)
             self.subtitulos.toggled.connect(control.setEnabled)
-        self.caratula = QCheckBox("Poner la miniatura como carátula y guardar título y autor "
-                                  "dentro del archivo")
+        self.caratula = QCheckBox(tr("Poner la miniatura como carátula y guardar título y autor "
+                                  "dentro del archivo"))
         self.caratula.setChecked(valores.caratula)
 
-        grupo_videos = QGroupBox("Vídeos")
+        grupo_videos = QGroupBox(tr("Vídeos"))
         formulario = QFormLayout(grupo_videos)
-        formulario.addRow("Usar la sesión de:", self.navegador)
-        nota = QLabel("Con tu sesión del navegador se pueden bajar vídeos con restricción de edad "
+        formulario.addRow(tr("Usar la sesión de:"), self.navegador)
+        nota = QLabel(tr("Con tu sesión del navegador se pueden bajar vídeos con restricción de edad "
                       "o de miembros, y YouTube pide menos veces «confirma que no eres un bot». "
                       "Funciona mejor con Firefox; con Chrome y Edge hay que cerrar el navegador "
-                      "antes, y a veces Windows no deja leer sus cookies.")
+                      "antes, y a veces Windows no deja leer sus cookies."))
         nota.setWordWrap(True)
         formulario.addRow(nota)
         formulario.addRow(self.subtitulos)
-        formulario.addRow("Idiomas:", self.idiomas)
+        formulario.addRow(tr("Idiomas:"), self.idiomas)
         formulario.addRow(self.incrustar)
         formulario.addRow(self.caratula)
+
+        # --- Descomprimir ---
+        self.descomprimir = QCheckBox(tr("Descomprimir al terminar (.zip, .rar, .7z, .tar… y sus partes)"))
+        self.descomprimir.setChecked(valores.descomprimir)
+        self.desc_subcarpeta = QRadioButton(tr("En una carpeta con el nombre del archivo"))
+        al_lado = QRadioButton(tr("En la misma carpeta que el archivo"))
+        (self.desc_subcarpeta if valores.desc_subcarpeta else al_lado).setChecked(True)
+        self.desc_borrar = QCheckBox(tr("Borrar los comprimidos si se descomprimen bien"))
+        self.desc_borrar.setChecked(valores.desc_borrar)
+        self.contrasenas = QPlainTextEdit(valores.contrasenas)
+        self.contrasenas.setPlaceholderText(tr("Una contraseña por línea"))
+        self.contrasenas.setTabChangesFocus(True)
+
+        grupo_descomprimir = QGroupBox(tr("Descomprimir"))
+        formulario = QFormLayout(grupo_descomprimir)
+        formulario.addRow(self.descomprimir)
+        formulario.addRow(self.desc_subcarpeta)
+        formulario.addRow(al_lado)
+        formulario.addRow(self.desc_borrar)
+        nota = QLabel(tr("Si un archivo partido en varias partes aún se está bajando, se espera a "
+                      "tenerlas todas. «Descomprimir» (botón derecho) lo hace a mano."))
+        nota.setWordWrap(True)
+        formulario.addRow(nota)
+        grupo_contrasenas = QGroupBox(tr("Contraseñas"))
+        columna_contrasenas = QVBoxLayout(grupo_contrasenas)
+        explicacion = QLabel(tr("Para los comprimidos con contraseña: se prueban todas, una a una. "
+                             "Se guardan en este equipo sin cifrar."))
+        explicacion.setWordWrap(True)
+        columna_contrasenas.addWidget(explicacion)
+        columna_contrasenas.addWidget(self.contrasenas)
 
         # Botones estándar Aceptar/Cancelar (con los textos del idioma del sistema).
         botones = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -170,9 +220,10 @@ class DialogoOpciones(QDialog):
 
         # Con tantos grupos el diálogo no cabría a lo alto: los repartimos en pestañas.
         pestanas = QTabWidget()
-        for titulo, grupos in (("Descargas", [grupo_reintentos, grupo_limite, grupo_navegador]),
-                               ("Vídeos", [grupo_videos]),
-                               ("Apariencia", [grupo_aspecto])):
+        for titulo, grupos in ((tr("Descargas"), [grupo_reintentos, grupo_limite, grupo_navegador]),
+                               (tr("Vídeos"), [grupo_videos]),
+                               (tr("Descomprimir"), [grupo_descomprimir, grupo_contrasenas]),
+                               (tr("Apariencia"), [grupo_aspecto])):
             pagina = QWidget()
             columna = QVBoxLayout(pagina)
             for grupo in grupos:
@@ -195,4 +246,7 @@ class DialogoOpciones(QDialog):
                                self.buscar_versiones.isChecked(),
                                self.iniciar_con_windows.isChecked()
                                if self.iniciar_con_windows.isEnabled() else None,
-                               self.extension.isChecked())
+                               self.extension.isChecked(),
+                               self.descomprimir.isChecked(), self.desc_subcarpeta.isChecked(),
+                               self.desc_borrar.isChecked(), self.contrasenas.toPlainText().strip(),
+                               self.idioma.currentData())

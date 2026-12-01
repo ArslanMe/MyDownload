@@ -21,6 +21,7 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QTextBr
 
 from descargador.config import CARPETA_DATOS
 from descargador.puente import PUERTO
+from descargador.idioma import N_, tr
 
 COPIA = CARPETA_DATOS / "extension"
 
@@ -43,7 +44,7 @@ def preparar_copia(origen: Path | None = None, destino: Path = COPIA) -> Path:
     """Copia la extensión a la carpeta fija (sustituyendo la anterior). Devuelve la ruta."""
     origen = origen or carpeta_incluida()
     if not (origen / "manifest.json").is_file():
-        raise OSError(f"No se encuentra la extensión en {origen}")
+        raise OSError(tr("No se encuentra la extensión en {carpeta}", carpeta=origen))
     if destino.exists():
         shutil.rmtree(destino)
     shutil.copytree(origen, destino)
@@ -63,7 +64,8 @@ def actualizar_copia(origen: Path | None = None, destino: Path = COPIA) -> bool:
     return True
 
 
-PASOS = f"""
+# Lo que se ve en el diálogo (Markdown). {puerto} se rellena al mostrarlo.
+PASOS = N_("""
 ### Chrome, Edge, Brave u Opera
 
 1. Pulsa **Preparar la carpeta** (abajo): se abrirá la carpeta de la extensión.
@@ -93,30 +95,30 @@ Firefox solo instala para siempre las extensiones firmadas por Mozilla. Para pro
   la página (útil en vídeos) o captura sus enlaces, y tiene la casilla
   **Enviar al Descargador las descargas del navegador**.
 
-La extensión habla con el programa por `127.0.0.1:{PUERTO}` (solo dentro de tu PC). Si el
+La extensión habla con el programa por `127.0.0.1:{puerto}` (solo dentro de tu PC). Si el
 programa está cerrado, la extensión lo abre.
-"""
+""")
 
 
 class DialogoExtension(QDialog):
     def __init__(self, padre=None) -> None:
         super().__init__(padre)
-        self.setWindowTitle("Extensión del navegador")
+        self.setWindowTitle(tr("Extensión del navegador"))
         texto = QTextBrowser()
-        texto.setMarkdown(PASOS)
+        texto.setMarkdown(tr(PASOS, puerto=PUERTO))
         texto.setOpenExternalLinks(True)
         self.estado = QLabel()
         self.estado.setWordWrap(True)
         if COPIA.exists():
-            self.estado.setText(f"Carpeta preparada: {COPIA}")
+            self.estado.setText(tr('Carpeta preparada: {carpeta}', carpeta=COPIA))
 
-        preparar = QPushButton("Preparar la carpeta")
+        preparar = QPushButton(tr("Preparar la carpeta"))
         preparar.setDefault(True)
         preparar.clicked.connect(self.preparar)
-        copiar = QPushButton("Copiar dirección (chrome://extensions)")
+        copiar = QPushButton(tr("Copiar dirección (chrome://extensions)"))
         copiar.clicked.connect(
             lambda: QGuiApplication.clipboard().setText("chrome://extensions"))
-        cerrar = QPushButton("Cerrar")
+        cerrar = QPushButton(tr("Cerrar"))
         cerrar.clicked.connect(self.accept)
 
         botones = QHBoxLayout()
@@ -134,7 +136,7 @@ class DialogoExtension(QDialog):
         try:
             carpeta = preparar_copia()
         except OSError as error:
-            self.estado.setText(f"No se pudo preparar: {error}")
+            self.estado.setText(tr('No se pudo preparar: {error}', error=error))
             return
-        self.estado.setText(f"Carpeta preparada: {carpeta}")
+        self.estado.setText(tr('Carpeta preparada: {carpeta}', carpeta=carpeta))
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(carpeta)))

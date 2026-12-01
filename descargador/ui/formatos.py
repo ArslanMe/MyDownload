@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from descargador.motor.capturador import formatear_tamano
 from descargador.motor.descarga import FormatoDisponible, listar_formatos
+from descargador.idioma import N_, tr
 
 
 class HiloFormatos(QThread):
@@ -45,15 +46,16 @@ class HiloFormatos(QThread):
 
 
 class DialogoFormatos(QDialog):
-    COLUMNAS = ["Tipo", "Resolución", "Códecs", "Contenedor", "Tamaño", "Bitrate", "ID"]
+    COLUMNAS = [N_("Tipo"), N_("Resolución"), N_("Códecs"), N_("Contenedor"), N_("Tamaño"),
+                N_("Bitrate"), N_("ID")]
 
     def __init__(self, titulo: str, formatos: list[FormatoDisponible], padre=None) -> None:
         super().__init__(padre)
-        self.setWindowTitle(f"Formatos de «{titulo}»")
+        self.setWindowTitle(tr('Formatos de «{titulo}»', titulo=titulo))
         self.formatos = formatos
 
         self.tabla = QTableWidget(len(formatos), len(self.COLUMNAS))
-        self.tabla.setHorizontalHeaderLabels(self.COLUMNAS)
+        self.tabla.setHorizontalHeaderLabels([tr(c) for c in self.COLUMNAS])
         self.tabla.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tabla.setSelectionMode(QAbstractItemView.SingleSelection)   # uno solo
         self.tabla.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -74,11 +76,11 @@ class DialogoFormatos(QDialog):
         # Doble clic en una fila = elegirla y aceptar.
         self.tabla.cellDoubleClicked.connect(lambda *_: self.accept())
 
-        nota = QLabel("Los formatos «Solo vídeo» no llevan sonido: se les añade el mejor audio "
-                      "y se unen en un MP4. Los «Solo audio» se guardan tal cual (sin convertir a MP3).")
+        nota = QLabel(tr("Los formatos «Solo vídeo» no llevan sonido: se les añade el mejor audio "
+                      "y se unen en un MP4. Los «Solo audio» se guardan tal cual (sin convertir a MP3)."))
         nota.setWordWrap(True)
         botones = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        botones.button(QDialogButtonBox.Ok).setText("Descargar este")
+        botones.button(QDialogButtonBox.Ok).setText(tr("Descargar este"))
         botones.accepted.connect(self.accept)
         botones.rejected.connect(self.reject)
 

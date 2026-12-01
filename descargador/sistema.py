@@ -12,18 +12,19 @@ se los pasamos exactos.
 """
 import subprocess
 import sys
+from descargador.idioma import tr
 
 
 def ejecutar(accion: str) -> None:
     """accion: "apagar", "suspender" o "hibernar". Lanza OSError si no se puede."""
     if sys.platform != "win32":
-        raise OSError("Apagar o suspender el equipo solo está disponible en Windows")
+        raise OSError(tr("Apagar o suspender el equipo solo está disponible en Windows"))
     if accion == "apagar":
         subprocess.run(["shutdown", "/s", "/t", "0"], check=True)
     elif accion in ("suspender", "hibernar"):
         import ctypes   # solo en Windows existe ctypes.windll
         hecho = ctypes.windll.powrprof.SetSuspendState(accion == "hibernar", True, False)
         if not hecho:
-            raise OSError("Windows no ha permitido " + accion)
+            raise OSError(tr("Windows no ha permitido {accion}", accion=accion))
     else:
         raise ValueError(f"Acción desconocida: {accion}")

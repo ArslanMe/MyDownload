@@ -30,6 +30,10 @@ Con **Opciones → Apariencia → Iniciar con Windows** (o la casilla del instal
 
 Si el Descargador ya está abierto (por ejemplo, escondido en la bandeja) y lo vuelves a abrir desde el menú Inicio, no se abre otra copia: aparece la ventana de la que ya estaba. Dos copias a la vez se pisarían la lista de descargas.
 
+### Idioma
+
+**Opciones → Apariencia → Idioma**: español, inglés (*English*) o **Automático** (español si Windows está en español; si no, inglés). El cambio se aplica la próxima vez que abres el programa.
+
 ## Descargar vídeos
 
 Pega el enlace de un vídeo de YouTube, Vimeo, TikTok, X, Instagram, Twitch… y el programa lo baja con **yt-dlp**.
@@ -92,6 +96,19 @@ Con el botón derecho: marcar o desmarcar la selección, **copiar enlaces** (Ctr
 - **Ya en tu lista**: si un enlace ya está en la lista de descargas, sale **en cursiva y desmarcado**, para no bajarlo dos veces. Puedes marcarlo igualmente si quieres.
 - **Carpetas de un servidor** (las páginas "Index of /…"): se leen también sus **subcarpetas** (hasta 3 niveles) y al descargar se crea **el mismo árbol de carpetas** dentro de una carpeta con el nombre de la del servidor.
 - **Releases de GitHub** (`github.com/usuario/proyecto/releases/tag/v1.0` o `…/releases/latest`): aparecen todos sus archivos con su **tamaño** y su **suma SHA-256**, que se comprueba sola al terminar la descarga.
+
+## Descomprimir al terminar
+
+Cuando termina de bajar un **comprimido** (`.zip`, `.rar`, `.7z`, `.tar`, `.tar.gz`…), el Descargador lo descomprime solo, como JDownloader. Lo hace con **7-Zip**, que va incluido.
+
+- **Archivos partidos en partes** (`peli.part1.rar`, `peli.part2.rar`…, `datos.7z.001`, `.002`…, `viejo.rar` + `viejo.r00`…, `copia.zip` + `copia.z01`…): espera a que estén **todas** bajadas. Mientras tanto, el estado dice **"esperando las demás partes"**.
+- **Dónde:** por defecto, en una **carpeta con el nombre del archivo** (`peli.part1.rar` → carpeta `peli`). Si dentro solo hay una cosa (un vídeo, o una carpeta), la deja tal cual, sin carpetas repetidas. Nunca pisa nada: si ya existe, añade "(1)".
+- **Estado:** *Descomprimiendo… 45%*, y al acabar **"Completado · descomprimido"**. Si falla, **"error al descomprimir"**; pasa el ratón por encima para ver el motivo (contraseña incorrecta, faltan partes, archivo dañado…).
+- **A mano:** botón derecho → **Descomprimir** (también si la opción automática está desactivada, o para repetir).
+- **Contraseñas:** en **Opciones → Descomprimir** puedes escribir tus contraseñas habituales, una por línea. Se prueban solas, una a una. Se guardan en este equipo sin cifrar.
+- **Borrar los comprimidos** al terminar bien: opcional (desactivado de serie). Si se borran, *Abrir archivo* abre ya lo descomprimido.
+
+Todo esto se cambia en **Opciones → Descomprimir**.
 
 ## Sumas de comprobación (SHA-256)
 

@@ -16,12 +16,13 @@ from PySide6.QtWidgets import (
 )
 
 from descargador.programador import ACCIONES, DIAS, Programa
+from descargador.idioma import tr
 
 
 def _combo_acciones(actual: str) -> QComboBox:
     combo = QComboBox()
     for clave, texto in ACCIONES.items():
-        combo.addItem(texto, clave)
+        combo.addItem(tr(texto), clave)
     combo.setCurrentIndex(list(ACCIONES).index(actual if actual in ACCIONES else "nada"))
     return combo
 
@@ -29,10 +30,10 @@ def _combo_acciones(actual: str) -> QComboBox:
 class DialogoProgramador(QDialog):
     def __init__(self, programa: Programa, al_terminar_ahora: str, padre=None) -> None:
         super().__init__(padre)
-        self.setWindowTitle("Programador")
+        self.setWindowTitle(tr("Programador"))
 
         # --- Programación diaria ---
-        self.activo = QCheckBox("Activar la programación")
+        self.activo = QCheckBox(tr("Activar la programación"))
         self.activo.setChecked(programa.activo)
         # QTimeEdit: un campo para horas, con flechas y la rueda del ratón.
         self.inicio = QTimeEdit(QTime.fromString(programa.inicio, "HH:mm"))
@@ -40,44 +41,44 @@ class DialogoProgramador(QDialog):
         self.dias = []
         fila_dias = QHBoxLayout()
         for numero, nombre in enumerate(DIAS):
-            casilla = QCheckBox(nombre[:2])        # "Lu", "Ma", "Mi"...
-            casilla.setToolTip(nombre)
+            casilla = QCheckBox(tr(nombre)[:2])        # "Lu", "Ma", "Mi"... ("Mo", "Tu"...)
+            casilla.setToolTip(tr(nombre))
             casilla.setChecked(numero in programa.dias)
             self.dias.append(casilla)
             fila_dias.addWidget(casilla)
-        self.parar = QCheckBox("Detener a las")
+        self.parar = QCheckBox(tr("Detener a las"))
         self.parar.setChecked(programa.parar)
         self.fin = QTimeEdit(QTime.fromString(programa.fin, "HH:mm"))
         self.fin.setDisplayFormat("HH:mm")
         self.fin.setEnabled(programa.parar)
         self.parar.toggled.connect(self.fin.setEnabled)
-        self.incluir = QCheckBox("Al empezar, reintentar también las detenidas y las que dieron error")
+        self.incluir = QCheckBox(tr("Al empezar, reintentar también las detenidas y las que dieron error"))
         self.incluir.setChecked(programa.incluir_detenidas)
         self.al_terminar_programa = _combo_acciones(programa.al_terminar)
 
-        grupo = QGroupBox("Programar las descargas")
+        grupo = QGroupBox(tr("Programar las descargas"))
         formulario = QFormLayout(grupo)
         formulario.addRow(self.activo)
-        formulario.addRow("Empezar a las:", self.inicio)
-        formulario.addRow("Los días:", fila_dias)
+        formulario.addRow(tr("Empezar a las:"), self.inicio)
+        formulario.addRow(tr("Los días:"), fila_dias)
         fila_fin = QHBoxLayout()
         fila_fin.addWidget(self.parar)
         fila_fin.addWidget(self.fin)
         fila_fin.addStretch()
         formulario.addRow(fila_fin)
         formulario.addRow(self.incluir)
-        formulario.addRow("Al terminar:", self.al_terminar_programa)
-        nota = QLabel("Mientras tanto, la cola queda en pausa: lo que añadas espera a esa hora. "
+        formulario.addRow(tr("Al terminar:"), self.al_terminar_programa)
+        nota = QLabel(tr("Mientras tanto, la cola queda en pausa: lo que añadas espera a esa hora. "
                       "El Descargador tiene que estar abierto (puede estar en la bandeja); "
-                      "no despierta al equipo si está suspendido.")
+                      "no despierta al equipo si está suspendido."))
         nota.setWordWrap(True)
         formulario.addRow(nota)
 
         # --- Solo esta vez ---
         self.al_terminar_ahora = _combo_acciones(al_terminar_ahora)
-        grupo_ahora = QGroupBox("Al terminar las descargas actuales (solo esta vez)")
+        grupo_ahora = QGroupBox(tr("Al terminar las descargas actuales (solo esta vez)"))
         formulario = QFormLayout(grupo_ahora)
-        formulario.addRow("Entonces:", self.al_terminar_ahora)
+        formulario.addRow(tr("Entonces:"), self.al_terminar_ahora)
 
         botones = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         botones.accepted.connect(self.accept)
@@ -108,16 +109,16 @@ class DialogoCuentaAtras(QDialog):
 
     def __init__(self, accion: str, segundos: int = 60, padre=None) -> None:
         super().__init__(padre)
-        self.setWindowTitle("Descargas terminadas")
-        self.texto_accion = ACCIONES[accion]
+        self.setWindowTitle(tr("Descargas terminadas"))
+        self.texto_accion = tr(ACCIONES[accion])
         self.quedan = segundos
 
         self.mensaje = QLabel()
         self.barra = QProgressBar()
         self.barra.setRange(0, segundos)
         self.barra.setTextVisible(False)
-        ya = QPushButton("Hacerlo ya")
-        cancelar = QPushButton("Cancelar")
+        ya = QPushButton(tr("Hacerlo ya"))
+        cancelar = QPushButton(tr("Cancelar"))
         cancelar.setDefault(True)          # Enter cancela: lo más seguro
         ya.clicked.connect(self.accept)
         cancelar.clicked.connect(self.reject)
@@ -145,6 +146,5 @@ class DialogoCuentaAtras(QDialog):
             self._pintar()
 
     def _pintar(self) -> None:
-        self.mensaje.setText(f"Todas las descargas han terminado.\n"
-                             f"{self.texto_accion} en {self.quedan} s.")
+        self.mensaje.setText(tr('Todas las descargas han terminado.\n{texto_accion} en {quedan} s.', texto_accion=self.texto_accion, quedan=self.quedan))
         self.barra.setValue(self.quedan)

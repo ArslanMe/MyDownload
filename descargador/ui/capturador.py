@@ -15,6 +15,8 @@ Lo que el panel Vistas oculta NO se añade a descargas: solo lo visible y marcad
 from collections import Counter
 from typing import Callable
 
+from dataclasses import replace
+
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QKeySequence
 from PySide6.QtWidgets import (
@@ -44,8 +46,9 @@ from descargador.motor.capturador import (
 from descargador.ui import tema
 from descargador.ui.hilo_capturador import HiloCapturador
 from descargador.ui.vistas import PanelVistas
+from descargador.idioma import N_, tr
 
-COLUMNAS = ["Nombre", "Tipo", "Tamaño", "Servidor", "Disponibilidad"]
+COLUMNAS = [N_("Nombre"), N_("Tipo"), N_("Tamaño"), N_("Servidor"), N_("Disponibilidad")]
 COL_NOMBRE, COL_TIPO, COL_TAMANO, COL_SERVIDOR, COL_DISPONIBLE = range(len(COLUMNAS))
 ROL_ENLACE = Qt.UserRole   # en cada fila de enlace guardamos su objeto Enlace
 
@@ -64,6 +67,7 @@ class PanelCapturador(QWidget):
     # Señales hacia la ventana principal.
     anadir_a_descargas = Signal(object)   # lista de (Enlace, subcarpeta o "")
     aviso = Signal(str)                   # un mensaje para la barra de estado
+    nuevos_del_portapapeles = Signal()    # para marcar la pestaña con "(1)", "(2)"...
 
     def __init__(self) -> None:
         super().__init__()
@@ -84,18 +88,19 @@ class PanelCapturador(QWidget):
 
         self.campo_url = QLineEdit()
         self.campo_url.setPlaceholderText(
-            "Pega uno o varios enlaces (página, archivo, vídeo o lista) y pulsa Analizar")
+            tr('Pega uno o varios enlaces (página, archivo, vídeo o lista) y pulsa '
+               'Analizar'))
         self.campo_url.setClearButtonEnabled(True)
-        self.boton_analizar = QPushButton("Analizar")
-        self.casilla_portapapeles = QCheckBox("Vigilar portapapeles")
+        self.boton_analizar = QPushButton(tr("Analizar"))
+        self.casilla_portapapeles = QCheckBox(tr("Vigilar portapapeles"))
         self.casilla_portapapeles.setToolTip(
-            "Captura automáticamente los enlaces de vídeos y archivos que copies "
-            "(Ctrl+C) en el navegador o en cualquier programa")
+            tr("Captura automáticamente los enlaces de vídeos y archivos que copies "
+            "(Ctrl+C) en el navegador o en cualquier programa"))
         self.casilla_portapapeles.setChecked(
             self.ajustes.value(AJUSTE_PORTAPAPELES, True, type=bool))
 
         self.arbol = QTreeWidget()
-        self.arbol.setHeaderLabels(COLUMNAS)
+        self.arbol.setHeaderLabels([tr(c) for c in COLUMNAS])
         self.arbol.setSelectionMode(QTreeWidget.ExtendedSelection)
         cabecera = self.arbol.header()
         cabecera.setStretchLastSection(False)
@@ -114,8 +119,8 @@ class PanelCapturador(QWidget):
         divisor.setSizes([700, 250])
 
         self.resumen = QLabel()
-        self.boton_limpiar = QPushButton("Vaciar capturador")
-        self.boton_anadir = QPushButton("Añadir marcados a descargas")
+        self.boton_limpiar = QPushButton(tr("Vaciar capturador"))
+        self.boton_anadir = QPushButton(tr("Añadir marcados a descargas"))
         self.boton_anadir.setDefault(True)
 
         fila_superior = QHBoxLayout()
@@ -158,15 +163,15 @@ class PanelCapturador(QWidget):
 
     def _crear_menu(self) -> None:
         """Menú del botón derecho sobre el árbol (mismo sistema que en Descargas)."""
-        marcar = QAction("Marcar selección", self)
+        marcar = QAction(tr("Marcar selección"), self)
         marcar.triggered.connect(lambda: self._marcar_seleccion(Qt.Checked))
-        desmarcar = QAction("Desmarcar selección", self)
+        desmarcar = QAction(tr("Desmarcar selección"), self)
         desmarcar.triggered.connect(lambda: self._marcar_seleccion(Qt.Unchecked))
-        copiar = QAction("Copiar enlaces", self)
+        copiar = QAction(tr("Copiar enlaces"), self)
         copiar.setShortcut(QKeySequence.Copy)            # Ctrl+C
         copiar.setShortcutContext(Qt.WidgetShortcut)     # solo con el foco en el árbol
         copiar.triggered.connect(self._copiar_seleccion)
-        quitar = QAction("Quitar del capturador", self)
+        quitar = QAction(tr("Quitar del capturador"), self)
         quitar.setShortcut(QKeySequence.Delete)          # Supr
         quitar.setShortcutContext(Qt.WidgetShortcut)
         quitar.triggered.connect(self._quitar_seleccion)
@@ -200,7 +205,8 @@ class PanelCapturador(QWidget):
             return
         self.vistos_portapapeles.update(nuevos)
         self._analizar_urls(nuevos)
-        self.aviso.emit(f"Capturado del portapapeles: {len(nuevos)} enlace(s)")
+        self.aviso.emit(tr("Capturado del portapapeles: {n} enlace(s)", n=len(nuevos)))
+        self.nuevos_del_portapapeles.emit()
 
     def capturar_de_pagina(self, titulo: str, urls: list[str]) -> None:
         """Enlaces que ya vienen sacados de una página (los manda la extensión del
@@ -209,8 +215,8 @@ class PanelCapturador(QWidget):
 
     def _analizar_urls(self, urls: list[str], titulo_pagina: str | None = None) -> None:
         # Mientras se analiza, un paquete provisional, para que se vea que algo pasa.
-        titulo = titulo_pagina or (urls[0] if len(urls) == 1 else f"{len(urls)} enlaces")
-        provisional = QTreeWidgetItem([titulo, "", "", "", "Analizando…"])
+        titulo = titulo_pagina or (urls[0] if len(urls) == 1 else tr("{n} enlaces", n=len(urls)))
+        provisional = QTreeWidgetItem([titulo, "", "", "", tr("Analizando…")])
         provisional.setToolTip(COL_NOMBRE, "\n".join(urls[:50]))
         self.arbol.addTopLevelItem(provisional)
 
@@ -231,7 +237,7 @@ class PanelCapturador(QWidget):
         self.arbol.takeTopLevelItem(indice)
 
         if not captura.enlaces:
-            vacio = QTreeWidgetItem([captura.titulo, "", "", "", "Nada descargable"])
+            vacio = QTreeWidgetItem([captura.titulo, "", "", "", tr("Nada descargable")])
             self.arbol.insertTopLevelItem(indice, vacio)
             return
 
@@ -302,7 +308,7 @@ class PanelCapturador(QWidget):
     def _al_fallar(self, provisional: QTreeWidgetItem, mensaje: str) -> None:
         if self.arbol.indexOfTopLevelItem(provisional) < 0:
             return
-        provisional.setText(COL_DISPONIBLE, "Error")
+        provisional.setText(COL_DISPONIBLE, tr("Error"))
         provisional.setForeground(COL_DISPONIBLE, QBrush(_colores()[1]))
         provisional.setToolTip(COL_DISPONIBLE, mensaje)
         provisional.setToolTip(COL_NOMBRE, mensaje)
@@ -388,7 +394,7 @@ class PanelCapturador(QWidget):
             # Recordamos el texto para que la vigilancia del portapapeles no lo capture.
             self.texto_propio = "\n".join(urls)
             QApplication.clipboard().setText(self.texto_propio)
-            self.aviso.emit(f"{len(urls)} enlace(s) copiado(s)")
+            self.aviso.emit(tr("{n} enlace(s) copiado(s)", n=len(urls)))
 
     # ---- Vistas, filtros y resumen ----
 
@@ -422,11 +428,11 @@ class PanelCapturador(QWidget):
                 elif fila.checkState(COL_NOMBRE) == Qt.Checked:
                     marcados += 1
                     tamano += fila.data(COL_NOMBRE, ROL_ENLACE).tamano or 0
-        texto = f"{marcados} marcado(s)"
+        texto = tr("{n} marcado(s)", n=marcados)
         if tamano:
             texto += f" · {formatear_tamano(tamano)}"
         if ocultos:
-            texto += f"  ({ocultos} oculto(s) por las Vistas)"
+            texto += tr("  ({n} oculto(s) por las Vistas)", n=ocultos)
         self.resumen.setText(texto)
         self.boton_anadir.setEnabled(marcados > 0)
 
@@ -448,23 +454,23 @@ class PanelCapturador(QWidget):
     def _pintar(self, fila: QTreeWidgetItem, enlace: Enlace) -> None:
         fila.setData(COL_NOMBRE, ROL_ENLACE, enlace)
         fila.setText(COL_NOMBRE, enlace.nombre)
-        aviso = "Ya está en tu lista de descargas\n" if enlace.ya_en_lista else ""
+        aviso = tr("Ya está en tu lista de descargas") + "\n" if enlace.ya_en_lista else ""
         huella = f"\nSHA-256: {enlace.huella}" if enlace.huella else ""
         fila.setToolTip(COL_NOMBRE, f"{aviso}{enlace.url}{huella}")
         fuente = fila.font(COL_NOMBRE)
         fuente.setItalic(enlace.ya_en_lista)      # en cursiva: ya lo tienes
         fila.setFont(COL_NOMBRE, fuente)
-        fila.setText(COL_TIPO, enlace.tipo)
+        fila.setText(COL_TIPO, tr(enlace.tipo))
         fila.setText(COL_TAMANO, formatear_tamano(enlace.tamano))
         fila.setTextAlignment(COL_TAMANO, Qt.AlignRight | Qt.AlignVCenter)
         fila.setText(COL_SERVIDOR, enlace.servidor)
         if enlace.disponible is None:
-            fila.setText(COL_DISPONIBLE, "Comprobando…" if not enlace.es_video_web or
+            fila.setText(COL_DISPONIBLE, tr("Comprobando…") if not enlace.es_video_web or
                          enlace.nombre == enlace.url else "—")
             fila.setForeground(COL_DISPONIBLE, QBrush())
         else:
             verde, rojo = _colores()
-            fila.setText(COL_DISPONIBLE, "En línea" if enlace.disponible else "Fuera de línea")
+            fila.setText(COL_DISPONIBLE, tr(estado_de(replace(enlace, ya_en_lista=False))))
             fila.setForeground(COL_DISPONIBLE, QBrush(verde if enlace.disponible else rojo))
         fila.setToolTip(COL_DISPONIBLE, enlace.detalle)
 
@@ -473,12 +479,12 @@ class PanelCapturador(QWidget):
         total = sum(e.tamano or 0 for e in enlaces)
         en_linea = sum(e.disponible is True for e in enlaces)
         fuera = sum(e.disponible is False for e in enlaces)
-        paquete.setText(COL_TIPO, f"{len(enlaces)} enlace(s)")
+        paquete.setText(COL_TIPO, tr('{n} enlace(s)', n=len(enlaces)))
         paquete.setText(COL_TAMANO, formatear_tamano(total) if total else "—")
         paquete.setTextAlignment(COL_TAMANO, Qt.AlignRight | Qt.AlignVCenter)
-        partes = [f"{en_linea} en línea"] if en_linea else []
+        partes = [tr("{n} en línea", n=en_linea)] if en_linea else []
         if fuera:
-            partes.append(f"{fuera} fuera")
+            partes.append(tr("{n} fuera", n=fuera))
         paquete.setText(COL_DISPONIBLE, ", ".join(partes))
 
 

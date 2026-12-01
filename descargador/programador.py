@@ -12,17 +12,19 @@ la interfaz permite probarlas con cualquier fecha inventada, sin esperar a las 0
 import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
+from descargador.idioma import N_, tr
 
 # Qué hacer cuando terminan todas las descargas. Clave interna -> texto visible.
 ACCIONES = {
-    "nada": "No hacer nada",
-    "cerrar": "Cerrar el Descargador",
-    "suspender": "Suspender el equipo",
-    "hibernar": "Hibernar el equipo",
-    "apagar": "Apagar el equipo",
+    "nada": N_("No hacer nada"),
+    "cerrar": N_("Cerrar el Descargador"),
+    "suspender": N_("Suspender el equipo"),
+    "hibernar": N_("Hibernar el equipo"),
+    "apagar": N_("Apagar el equipo"),
 }
 # datetime.weekday(): 0 = lunes ... 6 = domingo.
-DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+DIAS = [N_("Lunes"), N_("Martes"), N_("Miércoles"), N_("Jueves"), N_("Viernes"), N_("Sábado"),
+        N_("Domingo")]
 
 
 @dataclass
@@ -82,9 +84,9 @@ def describir_proximo(programa: Programa, ahora: datetime) -> str:
     if momento is None:
         return ""
     if momento.date() == ahora.date():
-        cuando = "hoy"
+        cuando = tr("hoy")
     elif momento.date() == (ahora + timedelta(days=1)).date():
-        cuando = "mañana"
+        cuando = tr("mañana")
     else:
-        cuando = DIAS[momento.weekday()].lower()
-    return f"Programado: {cuando} a las {programa.inicio}"
+        cuando = tr(DIAS[momento.weekday()]).lower()
+    return tr("Programado: {cuando} a las {hora}", cuando=cuando, hora=programa.inicio)

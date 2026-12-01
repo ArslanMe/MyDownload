@@ -11,6 +11,9 @@
 // Usamos "chrome.*", que funciona en Chrome, Edge, Brave, Opera y también en Firefox.
 
 const API = "http://127.0.0.1:9614";
+// Los textos, en el idioma del navegador (_locales/es o _locales/en/messages.json).
+// $1 en el texto se rellena con el segundo argumento.
+const texto = (clave, ...valores) => chrome.i18n.getMessage(clave, valores);
 const ESPERA_ARRANQUE_MS = 20000;   // cuánto esperar a que el programa abra
 const PAUSA_MS = 500;
 
@@ -60,13 +63,13 @@ async function esperarPrograma() {
 // para elegir). Si el programa está cerrado, lo abre y espera a que esté listo.
 async function enviar(accion, enlaces, titulo = "", idPestana = undefined) {
   if (!enlaces.length) {
-    avisar("No hay enlaces que enviar.");
+    avisar(texto("no_hay_enlaces"));
     return false;
   }
   if (!(await programaAbierto())) {
     await abrirPrograma(idPestana);
     if (!(await esperarPrograma())) {
-      avisar("No se pudo conectar con el Descargador. ¿Está instalado? Ábrelo y prueba otra vez.");
+      avisar(texto("no_conecta"));
       return false;
     }
   }
@@ -78,12 +81,12 @@ async function enviar(accion, enlaces, titulo = "", idPestana = undefined) {
     });
     if (!respuesta.ok) {
       const { error } = await respuesta.json().catch(() => ({}));
-      avisar(`El Descargador no aceptó los enlaces: ${error || respuesta.status}`);
+      avisar(texto("no_acepto", String(error || respuesta.status)));
       return false;
     }
     return true;
   } catch (error) {
-    avisar(`No se pudo enviar: ${error.message}`);
+    avisar(texto("no_enviar", error.message));
     return false;
   }
 }
@@ -92,7 +95,7 @@ function avisar(mensaje) {
   chrome.notifications.create({
     type: "basic",
     iconUrl: chrome.runtime.getURL("iconos/128.png"),
-    title: "Descargador",
+    title: texto("nombre"),
     message: mensaje,
   });
 }
@@ -154,13 +157,13 @@ async function capturarPagina(pestana, funcion = enlacesDeLaPagina) {
     await enviar("capturar", urls.filter(esWeb).map((url) => ({ url })), titulo, pestana.id);
   } catch (error) {
     // Páginas del propio navegador (chrome://, la tienda de extensiones...) no se dejan leer.
-    avisar(`No se pueden leer los enlaces de esta página: ${error.message}`);
+    avisar(texto("no_leer_pagina", error.message));
   }
 }
 
 async function descargarPagina(pestana) {
   if (!esWeb(pestana.url)) {
-    avisar("Esta página no se puede descargar.");
+    avisar(texto("no_descargable"));
     return;
   }
   await enviar("descargar", [await enlaceCompleto(pestana.url, "", pestana.title)], "", pestana.id);
@@ -174,13 +177,15 @@ function crearMenus() {
   // removeAll primero: si ya existían (al reiniciar el navegador), no se duplican.
   chrome.contextMenus.removeAll(() => {
     const menus = [
-      ["enlace", "Descargar enlace con el Descargador", ["link"]],
-      ["medio", "Descargar con el Descargador", ["video", "audio", "image"]],
-      ["seleccion", "Capturar los enlaces seleccionados", ["selection"]],
-      ["pagina", "Capturar los enlaces de esta página", ["page"]],
-      ["pagina_descargar", "Descargar esta página (vídeo) con el Descargador", ["page"]],
+      ["enlace", ["link"]],
+      ["medio", ["video", "audio", "image"]],
+      ["seleccion", ["selection"]],
+      ["pagina", ["page"]],
+      ["pagina_descargar", ["page"]],
     ];
-    for (const [id, title, contexts] of menus) chrome.contextMenus.create({ id, title, contexts });
+    for (const [id, contexts] of menus) {
+      chrome.contextMenus.create({ id, title: texto(`menu_${id}`), contexts });
+    }
   });
 }
 
