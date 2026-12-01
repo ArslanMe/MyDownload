@@ -43,6 +43,9 @@ def ventana(app, tmp_path, monkeypatch):
     # monkeypatch cambia algo SOLO durante la prueba y lo restaura después.
     monkeypatch.setattr(historial, "ARCHIVO", tmp_path / "descargas.json")
     monkeypatch.setattr(actualizador, "buscar_actualizacion", lambda version: None)
+    # Tampoco preguntamos a GitHub por versiones nuevas del programa.
+    from descargador import actualizacion_programa
+    monkeypatch.setattr(actualizacion_programa, "buscar_version_nueva", lambda *a, **k: None)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
     ajustes = QSettings()
     ajustes.clear()
@@ -291,10 +294,8 @@ def test_cancelar_la_cuenta_atras_no_hace_nada(ventana, servidor, monkeypatch):
 # Columnas, ordenar, abrir archivo, copiar enlace y Formatos…
 # --------------------------------------------------------------------------------------
 
-from PySide6.QtCore import Qt                          # noqa: E402
 from PySide6.QtGui import QDesktopServices             # noqa: E402
 
-from descargador.motor import descarga as motor_descarga   # noqa: E402
 from descargador.motor.descarga import FormatoDisponible   # noqa: E402
 from descargador.ui import formatos as ui_formatos     # noqa: E402
 
@@ -357,3 +358,29 @@ def test_elegir_un_formato_concreto(ventana, monkeypatch):
     assert ventana.tabla.item(0, vp.COL_FORMATO).text() == "Audio mp4a (m4a)"
     assert ventana.campo_url.text() == ""
     esperar(lambda: ventana.hilo_formatos is None)
+
+
+# --------------------------------------------------------------------------------------
+# Ventana de progreso con los trozos de cada conexión
+# --------------------------------------------------------------------------------------
+
+def test_ventana_de_progreso_con_trozos(ventana, servidor):
+    id_ = descargar(ventana, f"{servidor.base}/archivo/{8 * MB}?kbps=1024&prog=1")
+    esperar(lambda: id_ in ventana.ultimo_progreso
+            and len(ventana.ultimo_progreso[id_].trozos or ()) >= 4)
+    ventana.tabla.clearSelection()
+    ventana.tabla.selectRow(ventana._fila_de(id_))
+    ventana.tabla.cellDoubleClicked.emit(ventana._fila_de(id_), 0)   # sin terminar: progreso
+    vp_ = ventana.ventanas_progreso[id_]
+    assert vp_.isVisible()
+    esperar(lambda: vp_.tabla.rowCount() >= 4)
+    estados = {vp_.tabla.item(f, 5).text() for f in range(vp_.tabla.rowCount())}
+    assert "Descargando" in estados
+    assert vp_.reanudable.text().startswith("Sí")
+    assert vp_.barra.trozos and vp_.barra.total == 8 * MB
+    assert not vp_.barra.grab().isNull()                # se dibuja sin errores
+    vp_.boton_cancelar.click()                          # cancelar desde la ventana
+    esperar(lambda: ventana.descargas[id_].estado == "cancelada")
+    assert "Cancelada" in vp_.estado.text()
+    vp_.close()
+    esperar(lambda: id_ not in ventana.ventanas_progreso)   # se olvida al cerrarla

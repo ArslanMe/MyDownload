@@ -49,10 +49,12 @@ REINTENTOS = 5              # fallos seguidos de una conexión antes de rendirse
 SUFIJO_PARTE = ".part"
 SUFIJO_ESTADO = ".part.estado"
 
-# al_progresar(nombre, descargado, total, velocidad, conexiones). Si lanza una excepción
-# (así cancela la interfaz), la descarga se detiene; lo bajado se conserva si se puede
-# reanudar.
-CallbackArchivo = Callable[[str, int, int | None, float | None, int], None]
+# al_progresar(nombre, descargado, total, velocidad, conexiones, trozos). Si lanza una
+# excepción (así cancela la interfaz), la descarga se detiene; lo bajado se conserva si se
+# puede reanudar. "trozos" es una foto de los segmentos (ver _foto) o None si va por una
+# sola conexión sin trozos.
+Trozos = tuple[tuple[int, int, int, bool], ...]
+CallbackArchivo = Callable[[str, int, int | None, float | None, int, Trozos | None], None]
 
 # Destinos que se están descargando ahora mismo en este programa: dos descargas del
 # mismo enlace a la vez no deben compartir el mismo ".part".
@@ -235,6 +237,7 @@ class _DescargaSegmentada:
                 with self.candado:
                     hecho = plan.total_hecho(self.segmentos)
                     terminado = plan.completo(self.segmentos, self.total)
+                    foto = self._foto()
                     vivos = any(h.is_alive() for h in self.hilos)
                     pendiente = any(s.pendiente > 0 for s in self.segmentos)
                 if terminado:
@@ -248,7 +251,7 @@ class _DescargaSegmentada:
                 velocidad = (hecho - anterior) / (ahora - momento) if ahora > momento else None
                 anterior, momento = hecho, ahora
                 # Si el usuario cancela, al_progresar lanza una excepción aquí mismo.
-                self.al_progresar(nombre, hecho, self.total, velocidad, self.activas)
+                self.al_progresar(nombre, hecho, self.total, velocidad, self.activas, foto)
                 if ahora - ultimo_guardado >= GUARDAR_CADA:
                     self._guardar_estado()
                     ultimo_guardado = ahora
@@ -262,8 +265,18 @@ class _DescargaSegmentada:
             raise FileExistsError(f"Ya existe {self.destino.name}")
         _parte(self.destino).replace(self.destino)   # ".part" -> nombre definitivo
         _estado(self.destino).unlink(missing_ok=True)
-        self.al_progresar(nombre, self.total, self.total, None, 0)
+        with self.candado:
+            foto = self._foto()
+        self.al_progresar(nombre, self.total, self.total, None, 0, foto)
         return self.destino
+
+    def _foto(self) -> Trozos:
+        """Una "foto" de los segmentos para dibujarlos: (inicio, fin, hecho, ocupado) de
+        cada uno, ordenados por su posición en el archivo. Es una tupla (inmutable) de
+        valores copiados: la interfaz la puede leer tranquila aunque los hilos sigan
+        cambiando los segmentos de verdad. Se llama con el candado cogido."""
+        return tuple((s.inicio, s.fin, s.hecho, s.ocupado)
+                     for s in sorted(self.segmentos, key=lambda s: s.inicio))
 
     def _lanzar_trabajador(self) -> None:
         # daemon=True: si el programa se cierra de golpe, estos hilos no lo retienen.
@@ -399,7 +412,7 @@ def _una_conexion(respuesta, carpeta: Path, al_progresar: CallbackArchivo,
 
     try:
         with respuesta, open(temporal, "wb") as salida:
-            al_progresar(destino.name, 0, total, None, 1)
+            al_progresar(destino.name, 0, total, None, 1, None)
             while bloque := respuesta.read1(LIMITADOR.bloque_recomendado(TAMANO_BLOQUE)):
                 LIMITADOR.consumir(len(bloque))
                 salida.write(bloque)
@@ -411,7 +424,7 @@ def _una_conexion(respuesta, carpeta: Path, al_progresar: CallbackArchivo,
                 ahora = time.monotonic()
                 if ahora - ultimo_aviso >= AVISAR_CADA:
                     velocidad = bytes_desde_aviso / (ahora - ultimo_aviso)
-                    al_progresar(destino.name, descargado, total, velocidad, 1)
+                    al_progresar(destino.name, descargado, total, velocidad, 1, None)
                     ultimo_aviso, bytes_desde_aviso = ahora, 0
 
         if total and descargado < total:

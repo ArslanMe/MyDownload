@@ -11,7 +11,6 @@ import json
 import os
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from pathlib import Path
 
 from descargador.config import CARPETA_DATOS
 

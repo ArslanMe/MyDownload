@@ -29,6 +29,8 @@ Pega un enlace y el programa decide cómo bajarlo:
 - **Calidad**: mejor calidad, 1080p, 720p, 480p, 360p o solo audio (MP3). Con **Formatos…** se ven todos los formatos de un vídeo (resolución, códec, tamaño) y se elige uno concreto.
 - **Subtítulos y carátula** (*Opciones → Vídeos*): subtítulos en los idiomas elegidos, dentro del MP4 o como `.srt` al lado; miniatura como carátula (también en los MP3) y título y autor dentro del archivo.
 - **Sesión del navegador** (*Opciones → Vídeos*): usa las cookies de Firefox, Chrome, Edge… para vídeos con restricción de edad o de miembros, y para que YouTube pida menos veces "confirma que no eres un bot".
+- **Ventana de progreso** (doble clic en una descarga sin terminar, o *Ver progreso*): tamaño, velocidad, tiempo restante, si es reanudable y **los trozos que baja cada conexión**, dibujados en una barra y en una tabla, como en IDM.
+- **Se actualiza solo**: al abrir comprueba si hay una versión nueva en *Releases* y, si la hay, la ofrece con sus novedades; *Actualizar ahora* la descarga (comprobando su huella SHA-256), cierra el programa, la instala encima y lo vuelve a abrir. También en *Ayuda → Buscar actualizaciones*.
 - **Lista de descargas completa**: columnas de tamaño, tiempo restante y fecha; se ordena pulsando el título de cada columna; **doble clic abre el archivo**; botón derecho con *Abrir archivo*, *Abrir carpeta contenedora* y *Copiar enlace*.
 - **Cola de descargas**: eliges cuántas descargas van a la vez (1–10); las demás esperan "En cola".
 - **Cancelar, quitar y reintentar**: con la barra de herramientas o el botón derecho del ratón. Las descargas canceladas no dejan archivos a medias.
@@ -94,6 +96,8 @@ También se construye solo en GitHub (**Actions → Construir .exe**) en cada pu
 
 ### Publicar una versión
 
+Antes, sube el número de versión en `descargador/__init__.py` (`__version__ = "0.3.0"`) y usa **el mismo** en la etiqueta (`v0.3.0`). Si no coinciden, GitHub Actions se niega a publicar: el programa se creería de otra versión.
+
 **Desde la página de GitHub:** *Releases → Draft a new release*, escribe la etiqueta (por ejemplo `v0.1.0`) y elige *Create new tag on publish*, con `main` como destino, y pulsa *Publish release*. GitHub Actions construye el `.exe`, lo prueba y adjunta `Descargador-windows.zip` a esa Release en unos minutos.
 
 **Desde la terminal:** lo mismo, subiendo la etiqueta:
@@ -118,6 +122,7 @@ descargador/
 ├── historial.py               Guarda/carga la lista de descargas (JSON)
 ├── categorias.py              Categorías de la lista (Vídeo, Programas, Terminadas…)
 ├── programador.py             Qué está programado y cuándo toca empezar o parar
+├── actualizacion_programa.py  Buscar, descargar e instalar versiones nuevas del programa
 ├── sistema.py                 Apagar, suspender o hibernar Windows
 ├── motor/                     Lógica de descarga, SIN interfaz (se puede usar desde un script)
 │   ├── descarga.py            Decide el motor (yt-dlp o HTTP) y define las calidades
@@ -136,6 +141,8 @@ descargador/
     ├── bandeja.py             Icono en la bandeja del sistema y notificaciones
     ├── programador.py         Diálogos del programador y de la cuenta atrás
     ├── formatos.py            Diálogo "Formatos…" de un vídeo
+    ├── progreso.py            Ventana de progreso con los trozos de cada conexión
+    ├── actualizacion.py       Aviso de versión nueva y su descarga
     ├── hilo_capturador.py     Analiza y comprueba enlaces en segundo plano (en paralelo)
     ├── hilo_descarga.py       Cada descarga corre en su propio hilo
     ├── hilo_analisis.py       Lee listas en segundo plano

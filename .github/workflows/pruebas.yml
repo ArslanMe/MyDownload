@@ -27,5 +27,10 @@ jobs:
       - name: Instalar FFmpeg
         run: choco install ffmpeg -y --no-progress
 
+      # pyflakes lee el código SIN ejecutarlo y avisa de nombres sin definir (como un
+      # import olvidado) e imports que sobran. Si encuentra algo, el paso falla.
+      - name: Revisar el código con pyflakes
+        run: python -m pyflakes descargador main.py tests
+
       - name: Ejecutar las pruebas
         run: python -m pytest -v

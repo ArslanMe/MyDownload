@@ -10,6 +10,7 @@ motor se puede usar y probar desde un script, sin abrir ninguna ventana.
 La interfaz se entera del progreso a través de una función "callback" que le pasamos.
 """
 import hashlib
+import math
 import json
 import re
 from dataclasses import dataclass
@@ -40,6 +41,9 @@ class Progreso:
     conexiones: int = 0         # conexiones recibiendo datos a la vez (archivos normales)
     total: int | None = None    # tamaño en bytes (de la parte que se baja ahora), si se sabe
     eta: float | None = None    # segundos que faltan, si se pueden calcular
+    # Archivos con varias conexiones: foto de los trozos, ((inicio, fin, hecho, ocupado), ...)
+    # para la ventana de progreso. None si no se baja por trozos.
+    trozos: tuple | None = None
 
 
 # Tipo del callback: recibe un Progreso y no devuelve nada.
@@ -182,11 +186,12 @@ def descargar(url: str, carpeta: Path, formato: Formato,
         respuesta = archivo.abrir(url)
         if not archivo.es_pagina_web(respuesta):
             # Es un archivo: lo bajamos nosotros, con varias conexiones si se puede.
-            def traducir(nombre, hecho, total, velocidad, activas):
+            def traducir(nombre, hecho, total, velocidad, activas, trozos):
                 porcentaje = hecho * 100 / total if total else None
                 eta = (total - hecho) / velocidad if total and velocidad else None
                 avisar(Progreso("descargando", nombre, "", porcentaje, velocidad,
-                                directo=True, conexiones=activas, total=total, eta=eta))
+                                directo=True, conexiones=activas, total=total, eta=eta,
+                                trozos=trozos))
             return archivo.descargar(url, respuesta, carpeta, traducir, conexiones)
         respuesta.close()  # es una página: cerramos y dejamos que yt-dlp la analice
 
@@ -437,8 +442,8 @@ def _escribir_notas(notas: Path, archivos: set[Path]) -> None:
 def _borrar_temporales(archivos: set[Path]) -> None:
     """Borra lo que quedó a medias: el ".part", el ".ytdl" (notas internas de yt-dlp
     para reanudar) y la parte de vídeo que ya bajó si faltaba unirla con el audio."""
-    for archivo in archivos:
-        for candidato in (archivo, archivo.with_name(archivo.name + ".ytdl")):
+    for ruta in archivos:
+        for candidato in (ruta, ruta.with_name(ruta.name + ".ytdl")):
             try:
                 candidato.unlink(missing_ok=True)
             except OSError:
@@ -488,3 +493,18 @@ def formatear_velocidad(bytes_por_segundo: float | None) -> str:
             return f"{valor:.1f} {unidad}"
         valor /= 1024
     return f"{valor:.1f} GB/s"
+
+
+def formatear_tiempo(segundos: float | None) -> str:
+    """125 -> "2 min 5 s"; 3700 -> "1 h 1 min"."""
+    if segundos is None or segundos < 0:
+        return "—"
+    # Hacia arriba: si quedan 0,4 s, decir "0 s" parecería que ya ha terminado.
+    segundos = math.ceil(segundos)
+    if segundos < 60:
+        return f"{segundos} s"
+    if segundos < 3600:
+        return f"{segundos // 60} min {segundos % 60} s"
+    # divmod(a, b) devuelve a la vez el cociente y el resto: divmod(3700, 3600) = (1, 100)
+    horas, resto = divmod(segundos, 3600)
+    return f"{horas} h {resto // 60} min"
