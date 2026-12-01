@@ -50,6 +50,7 @@ from descargador.idioma import N_, tr
 
 COLUMNAS = [N_("Nombre"), N_("Tipo"), N_("Tamaño"), N_("Servidor"), N_("Disponibilidad")]
 COL_NOMBRE, COL_TIPO, COL_TAMANO, COL_SERVIDOR, COL_DISPONIBLE = range(len(COLUMNAS))
+AJUSTE_EMPEZAR_YA = "capturador/empezar_ya"
 ROL_ENLACE = Qt.UserRole   # en cada fila de enlace guardamos su objeto Enlace
 
 
@@ -122,6 +123,13 @@ class PanelCapturador(QWidget):
         self.boton_limpiar = QPushButton(tr("Vaciar capturador"))
         self.boton_anadir = QPushButton(tr("Añadir marcados a descargas"))
         self.boton_anadir.setDefault(True)
+        # Si no está marcada, lo añadido queda "Sin empezar": así puedes elegir la calidad
+        # de cada vídeo antes de pulsar «Iniciar» en la pestaña Descargas.
+        self.empezar_ya = QCheckBox(tr("Empezar a descargar en seguida"))
+        self.empezar_ya.setToolTip(tr("Si no, quedan «Sin empezar» en Descargas: elige la calidad "
+                                      "de cada vídeo (botón derecho → Calidad) y pulsa «Iniciar»."))
+        self.empezar_ya.setChecked(QSettings().value(AJUSTE_EMPEZAR_YA, False, type=bool))
+        self.empezar_ya.toggled.connect(lambda activo: QSettings().setValue(AJUSTE_EMPEZAR_YA, activo))
 
         fila_superior = QHBoxLayout()
         fila_superior.addWidget(self.campo_url)
@@ -131,6 +139,7 @@ class PanelCapturador(QWidget):
         fila_inferior.addWidget(self.resumen)
         fila_inferior.addStretch()      # un "muelle" que empuja los botones a la derecha
         fila_inferior.addWidget(self.boton_limpiar)
+        fila_inferior.addWidget(self.empezar_ya)
         fila_inferior.addWidget(self.boton_anadir)
 
         disposicion = QVBoxLayout(self)  # pasar "self" = este layout es el del panel

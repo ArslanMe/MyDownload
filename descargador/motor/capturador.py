@@ -91,7 +91,14 @@ def capturar(url: str) -> Captura:
     if es_sitio_de_video(url):
         return Captura(url, [_enlace_video(url, url)])
 
-    respuesta = archivo.abrir(url)
+    # (Importado aquí y no arriba: paginas.py usa este módulo, y al revés daría un ciclo.)
+    from descargador.motor import paginas
+    try:
+        respuesta = archivo.abrir(url)
+    except HTTPError as error:
+        if paginas.es_comprobacion_cloudflare(error):
+            raise paginas.error_cloudflare() from error
+        raise
     with respuesta:
         if not archivo.es_pagina_web(respuesta):
             # Enlace directo a un archivo: un paquete con ese único archivo, que ya
@@ -116,6 +123,9 @@ def capturar(url: str) -> Captura:
     #   base "https://web.com/descargas/" + "app.exe"  -> "https://web.com/descargas/app.exe"
     #   base "https://web.com/descargas/" + "/doc.pdf" -> "https://web.com/doc.pdf"
     absolutos = [urljoin(base, bruto.strip()) for bruto in lector.enlaces]
+    # El archivo del botón "Descargar" (en MediaFire puede no verse como enlace normal).
+    if (directo := paginas.enlace_directo(url_final, html)) is not None:
+        absolutos.insert(0, directo)
     return capturar_enlaces(lector.titulo.strip() or urlparse(url_final).netloc, absolutos)
 
 

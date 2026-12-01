@@ -33,7 +33,8 @@ FUNCIONES = ["Formatos…", "Listas y canales", "subtítulos", "sesión", "Captu
              "Releases de GitHub", "Comprobar suma", "SHA-256", "Instalador", "Portable",
              "Iniciar con Windows", "Una sola copia", "Extensión del navegador",
              "Capturar los enlaces", "descargas del navegador", "cookies", "Descomprimir al terminar",
-             "Contraseñas", "esperando las demás partes", "Idioma", "English", "F1", "Supr", "Problemas frecuentes"]
+             "Contraseñas", "esperando las demás partes", "Idioma", "English", "Sin empezar", "Iniciar", "MediaFire",
+             "Cloudflare", "necesita contraseña", "error 429", "F1", "Supr", "Problemas frecuentes"]
 
 
 @pytest.mark.parametrize("funcion", FUNCIONES)

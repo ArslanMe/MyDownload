@@ -59,7 +59,7 @@ Los vídeos privados o borrados de la lista se saltan solos.
 En **Herramientas → Opciones → Vídeos**:
 
 - **Usar la sesión de**: el programa usa la sesión de tu navegador (sus *cookies*) para bajar vídeos con restricción de edad, privados a los que tienes acceso o de miembros. También hace que YouTube pida menos veces "confirma que no eres un bot". Funciona mejor con **Firefox**; con Chrome y Edge hay que cerrar el navegador antes, y a veces Windows no deja leer sus cookies.
-- **Descargar subtítulos**: en los idiomas que escribas (por ejemplo `es,en`). Si un vídeo no tiene subtítulos de verdad, se usan los automáticos.
+- **Descargar subtítulos**: en los idiomas que escribas (por ejemplo `es,en`). Si un vídeo no tiene subtítulos de verdad, se usan los automáticos. Si YouTube no deja bajar los subtítulos (pasa a menudo con los automáticos traducidos: "error 429"), **el vídeo se baja igualmente sin ellos** y el estado muestra un ⚠: pasa el ratón por encima para ver el motivo.
 - **Incrustarlos en el vídeo**: van dentro del MP4 como una pista que activas en el reproductor. Si lo desmarcas, se guardan como un archivo `.srt` junto al vídeo.
 - **Poner la miniatura como carátula**: la imagen del vídeo queda como portada (también en los MP3), y el título y el autor se guardan dentro del archivo.
 
@@ -71,7 +71,12 @@ Pega el enlace directo de un archivo (por ejemplo `https://web.com/programa.exe`
 - **Nunca sobrescribe** un archivo que ya tengas: si existe, añade ` (1)`.
 - Baja el archivo **en trozos por varias conexiones a la vez** si el servidor lo permite, lo que suele ir mucho más rápido.
 
-Si pegas el enlace de una **página web** (no de un archivo), el programa busca un vídeo en ella. Para ver todos los archivos que contiene, usa el **Capturador de enlaces**.
+Si pegas el enlace de una **página web** (no de un archivo):
+
+- Si es una **página de descarga** (por ejemplo, la de un archivo de **MediaFire**, con su botón *Download*), el programa encuentra el botón y baja **el archivo al que apunta**. No hace falta buscar el enlace "más directo".
+- Si no, busca un vídeo en ella. Para ver todos los archivos que contiene, usa el **Capturador de enlaces**.
+
+Algunas webs están protegidas por **Cloudflare** y a veces piden comprobar en el navegador que eres una persona; un programa no puede pasar esa comprobación. Entonces el Descargador te lo dice: ábrela en el navegador y usa la **extensión** (botón derecho sobre el botón de descarga → *Descargar enlace con el Descargador*).
 
 ## Capturador de enlaces
 
@@ -81,6 +86,9 @@ La pestaña **Capturador de enlaces** sirve para ver **todo lo que se puede desc
 2. Aparece un **paquete** con sus archivos y vídeos: tipo, tamaño, servidor y si está **en línea** (se comprueba sin descargarlos).
 3. Marca lo que quieras (la casilla del paquete marca o desmarca todo).
 4. Pulsa **Añadir marcados a descargas**.
+5. En la pestaña **Descargas** aparecen como **Sin empezar** (y seleccionadas). Si quieres, cambia la calidad de cada vídeo: botón derecho → **Calidad** (o **Formatos concretos…** para uno). Después pulsa **Iniciar** en la barra de herramientas (sin nada seleccionado, inicia todas las que estén sin empezar).
+
+Si prefieres que empiecen en seguida, marca **Empezar a descargar en seguida**, junto al botón de añadir.
 
 **Panel Vistas** (a la derecha): casillas por **tipo de archivo**, **servidor** y **disponibilidad**, con su contador. Lo que desmarcas se oculta y **no se añade** a descargas.
 
@@ -106,6 +114,7 @@ Cuando termina de bajar un **comprimido** (`.zip`, `.rar`, `.7z`, `.tar`, `.tar.
 - **Estado:** *Descomprimiendo… 45%*, y al acabar **"Completado · descomprimido"**. Si falla, **"error al descomprimir"**; pasa el ratón por encima para ver el motivo (contraseña incorrecta, faltan partes, archivo dañado…).
 - **A mano:** botón derecho → **Descomprimir** (también si la opción automática está desactivada, o para repetir).
 - **Contraseñas:** en **Opciones → Descomprimir** puedes escribir tus contraseñas habituales, una por línea. Se prueban solas, una a una. Se guardan en este equipo sin cifrar.
+- **Si lleva contraseña y ninguna de tu lista sirve**, el programa te la **pide** (si estás mirando la ventana; si está en la bandeja, te avisa y el estado dice "necesita contraseña": pulsa **Descomprimir** para escribirla). Si es correcta y dejas marcada la casilla, **se guarda** en tu lista para la próxima vez.
 - **Borrar los comprimidos** al terminar bien: opcional (desactivado de serie). Si se borran, *Abrir archivo* abre ya lo descomprimido.
 
 Todo esto se cambia en **Opciones → Descomprimir**.

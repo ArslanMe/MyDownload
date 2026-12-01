@@ -127,3 +127,18 @@ def test_listar_formatos_ordena_y_descarta_storyboards(monkeypatch):
     assert titulo == "T"
     assert [(f.id, f.tipo, f.codecs) for f in formatos] == [
         ("137", "Solo vídeo", "avc1"), ("18", "Vídeo + audio", "avc1 + mp4a"), ("140", "Solo audio", "mp4a")]
+
+
+def test_si_fallan_los_subtitulos_se_baja_sin_ellos(web, tmp_path, monkeypatch):
+    """Como cuando YouTube corta los subtítulos automáticos (error 429): el vídeo se baja
+    igualmente, sin subtítulos, y llega un aviso con el motivo."""
+    monkeypatch.setattr(descarga, "OPCIONES_VIDEO",
+                        OpcionesVideo(subtitulos=True, idiomas="es", caratula=False))
+    roto = info(web)
+    roto["subtitles"] = {"es": [{"url": web + "no-existe.srt", "ext": "srt"}]}
+    avisos = []
+    ruta = _descargar_con_yt_dlp(web + "video.mp4", tmp_path, buscar_formato("720p"),
+                                 lambda p: avisos.append(p.parte) if p.estado == "aviso" else None,
+                                 info_prefabricada=roto)
+    assert ruta.exists() and sorted(pistas(ruta)) == ["audio", "video"]
+    assert len(avisos) == 1 and "Sin subtítulos" in avisos[0] and "404" in avisos[0]
