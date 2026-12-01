@@ -15,10 +15,14 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QLabel,
+    QLineEdit,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
+    QWidget,
 )
 
+from descargador.motor.descarga import NAVEGADORES
 from descargador.ui.tema import TEMAS
 
 
@@ -31,6 +35,11 @@ class ValoresOpciones:
     tema: str                # "automatico", "claro" u "oscuro"
     bandeja: bool            # al cerrar la ventana, seguir en la bandeja
     avisar: bool             # notificación al terminar (o fallar) cada descarga
+    navegador: str = ""      # cookies de este navegador para los vídeos ("" = ninguno)
+    subtitulos: bool = False
+    idiomas: str = "es,en"
+    incrustar: bool = True   # subtítulos dentro del MP4 (si no, .srt al lado)
+    caratula: bool = True    # miniatura y datos dentro del archivo
 
 
 class DialogoOpciones(QDialog):
@@ -98,20 +107,66 @@ class DialogoOpciones(QDialog):
         formulario.addRow(self.bandeja)
         formulario.addRow(self.avisar)
 
+        # --- Vídeos ---
+        self.navegador = QComboBox()
+        for clave, texto in NAVEGADORES.items():
+            self.navegador.addItem(texto, clave)
+        self.navegador.setCurrentIndex(list(NAVEGADORES).index(valores.navegador)
+                                       if valores.navegador in NAVEGADORES else 0)
+        self.subtitulos = QCheckBox("Descargar subtítulos")
+        self.subtitulos.setChecked(valores.subtitulos)
+        self.idiomas = QLineEdit(valores.idiomas)
+        self.idiomas.setPlaceholderText("es,en")
+        self.idiomas.setToolTip("Códigos de idioma separados por comas: es, en, fr, pt…")
+        self.incrustar = QCheckBox("Incrustarlos en el vídeo (si no, se guardan como .srt al lado)")
+        self.incrustar.setChecked(valores.incrustar)
+        for control in (self.idiomas, self.incrustar):
+            control.setEnabled(valores.subtitulos)
+            self.subtitulos.toggled.connect(control.setEnabled)
+        self.caratula = QCheckBox("Poner la miniatura como carátula y guardar título y autor "
+                                  "dentro del archivo")
+        self.caratula.setChecked(valores.caratula)
+
+        grupo_videos = QGroupBox("Vídeos")
+        formulario = QFormLayout(grupo_videos)
+        formulario.addRow("Usar la sesión de:", self.navegador)
+        nota = QLabel("Con tu sesión del navegador se pueden bajar vídeos con restricción de edad "
+                      "o de miembros, y YouTube pide menos veces «confirma que no eres un bot». "
+                      "Funciona mejor con Firefox; con Chrome y Edge hay que cerrar el navegador "
+                      "antes, y a veces Windows no deja leer sus cookies.")
+        nota.setWordWrap(True)
+        formulario.addRow(nota)
+        formulario.addRow(self.subtitulos)
+        formulario.addRow("Idiomas:", self.idiomas)
+        formulario.addRow(self.incrustar)
+        formulario.addRow(self.caratula)
+
         # Botones estándar Aceptar/Cancelar (con los textos del idioma del sistema).
         botones = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         botones.accepted.connect(self.accept)   # accept() cierra devolviendo Accepted
         botones.rejected.connect(self.reject)
 
+        # Con tantos grupos el diálogo no cabría a lo alto: los repartimos en pestañas.
+        pestanas = QTabWidget()
+        for titulo, grupos in (("Descargas", [grupo_reintentos, grupo_limite]),
+                               ("Vídeos", [grupo_videos]),
+                               ("Apariencia", [grupo_aspecto])):
+            pagina = QWidget()
+            columna = QVBoxLayout(pagina)
+            for grupo in grupos:
+                columna.addWidget(grupo)
+            columna.addStretch()    # el espacio sobrante, abajo (no entre los grupos)
+            pestanas.addTab(pagina, titulo)
+
         disposicion = QVBoxLayout(self)
-        disposicion.addWidget(grupo_reintentos)
-        disposicion.addWidget(grupo_limite)
-        disposicion.addWidget(grupo_aspecto)
+        disposicion.addWidget(pestanas)
         disposicion.addWidget(botones)
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(520)
 
     def valores(self) -> ValoresOpciones:
         return ValoresOpciones(self.reintentos.value(), self.espera.value(),
                                self.limitar.isChecked(), self.limite.value(),
                                self.tema.currentData(), self.bandeja.isChecked(),
-                               self.avisar.isChecked())
+                               self.avisar.isChecked(), self.navegador.currentData(),
+                               self.subtitulos.isChecked(), self.idiomas.text().strip() or "es,en",
+                               self.incrustar.isChecked(), self.caratula.isChecked())

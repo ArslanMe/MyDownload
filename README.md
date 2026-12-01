@@ -26,7 +26,10 @@ Pega un enlace y el programa decide cómo bajarlo:
 - **Categorías** a la izquierda, como en IDM: Todas, Sin terminar, Terminadas, Vídeo, Música, Documentos, Programas, Comprimidos, Imágenes y Otros, con su contador.
 - **Icono en la bandeja** (junto al reloj): cerrar la ventana la esconde y las descargas siguen; avisa cuando terminan o fallan (agrupando los avisos). Para salir, *Salir* en el menú del icono. Se puede desactivar en *Opciones*.
 - **Modo oscuro**: *Automático* (sigue a Windows, incluso si lo cambias con el programa abierto), *Claro* u *Oscuro*, en *Opciones*.
-- **Calidad**: mejor calidad, 1080p, 720p, 480p, 360p o solo audio (MP3).
+- **Calidad**: mejor calidad, 1080p, 720p, 480p, 360p o solo audio (MP3). Con **Formatos…** se ven todos los formatos de un vídeo (resolución, códec, tamaño) y se elige uno concreto.
+- **Subtítulos y carátula** (*Opciones → Vídeos*): subtítulos en los idiomas elegidos, dentro del MP4 o como `.srt` al lado; miniatura como carátula (también en los MP3) y título y autor dentro del archivo.
+- **Sesión del navegador** (*Opciones → Vídeos*): usa las cookies de Firefox, Chrome, Edge… para vídeos con restricción de edad o de miembros, y para que YouTube pida menos veces "confirma que no eres un bot".
+- **Lista de descargas completa**: columnas de tamaño, tiempo restante y fecha; se ordena pulsando el título de cada columna; **doble clic abre el archivo**; botón derecho con *Abrir archivo*, *Abrir carpeta contenedora* y *Copiar enlace*.
 - **Cola de descargas**: eliges cuántas descargas van a la vez (1–10); las demás esperan "En cola".
 - **Cancelar, quitar y reintentar**: con la barra de herramientas o el botón derecho del ratón. Las descargas canceladas no dejan archivos a medias.
 - **La lista se guarda al cerrar**: las descargas pendientes quedan "Detenidas" y siguen con *Reintentar* la próxima vez.
@@ -132,6 +135,7 @@ descargador/
     ├── tema.py                Tema claro/oscuro, siguiendo a Windows
     ├── bandeja.py             Icono en la bandeja del sistema y notificaciones
     ├── programador.py         Diálogos del programador y de la cuenta atrás
+    ├── formatos.py            Diálogo "Formatos…" de un vídeo
     ├── hilo_capturador.py     Analiza y comprueba enlaces en segundo plano (en paralelo)
     ├── hilo_descarga.py       Cada descarga corre en su propio hilo
     ├── hilo_analisis.py       Lee listas en segundo plano
@@ -142,7 +146,7 @@ descargador/
 
 | Qué | Dónde |
 |---|---|
-| Preferencias (calidad, carpeta, descargas a la vez, conexiones, reintentos, límite de velocidad, tema, bandeja, categoría elegida, programación, cola en pausa, vigilar portapapeles) | Registro de Windows: `HKEY_CURRENT_USER\Software\Descargador` |
+| Preferencias (calidad, carpeta, descargas a la vez, conexiones, reintentos, límite de velocidad, tema, bandeja, categoría elegida, programación, cola en pausa, opciones de vídeo, vigilar portapapeles) | Registro de Windows: `HKEY_CURRENT_USER\Software\Descargador` |
 | Lista de descargas | `%LOCALAPPDATA%\Descargador\descargas.json` |
 | Versiones nuevas de yt-dlp | `%LOCALAPPDATA%\Descargador\yt-dlp\` |
 | Registro de avisos y errores (solo el .exe) | `%LOCALAPPDATA%\Descargador\registro.txt` |

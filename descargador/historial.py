@@ -9,7 +9,8 @@ varios campos, encaja mejor en un archivo propio.
 """
 import json
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from descargador.config import CARPETA_DATOS
@@ -45,6 +46,14 @@ class Descarga:
     # sabemos) para no tener que preguntárselo a yt-dlp cada vez: ver categorias.py.
     # None = no se sabe (descargas guardadas por versiones anteriores del programa).
     es_video: bool | None = None
+    ruta: str = ""              # el archivo final, cuando se completa ("Abrir archivo")
+    tamano: int | None = None   # bytes, en cuanto se conocen
+    # Cuándo se añadió, en formato ISO ("2026-12-01T10:30:00"): se ordena bien como texto.
+    # default_factory: se calcula al crear CADA descarga (no una vez para todas).
+    anadido: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+    # Un formato concreto elegido en "Formatos…" (si no, se usa "formato" de la lista).
+    formato_propio: str = ""    # selector de yt-dlp, p. ej. "137+bestaudio"
+    formato_nombre: str = ""    # lo que se ve en la columna Formato
 
 
 def cargar() -> list[Descarga]:

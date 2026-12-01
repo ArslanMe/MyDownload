@@ -11,6 +11,14 @@ class Cancelado(Exception):
     pass
 
 
+@pytest.fixture(autouse=True)
+def sin_caratula(monkeypatch):
+    """Los "vídeos" del servidor de pruebas son bytes al azar: FFmpeg no puede escribirles
+    carátula ni datos (título, autor...). Con vídeos de verdad sí (ver test_videos_reales)."""
+    from descargador.motor.descarga import OPCIONES_VIDEO
+    monkeypatch.setattr(OPCIONES_VIDEO, "caratula", False)
+
+
 @pytest.fixture(scope="module")
 def servidor():
     s = ServidorPruebas().arrancar()

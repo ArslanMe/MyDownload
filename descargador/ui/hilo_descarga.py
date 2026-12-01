@@ -27,7 +27,7 @@ class HiloDescarga(QThread):
     # (No usamos el número de fila: si quitas una fila de la tabla, las de debajo
     # cambian de número, pero el id de cada descarga no cambia nunca.)
     progreso = Signal(int, object)   # id, Progreso   (object = cualquier objeto Python)
-    completado = Signal(int)         # id
+    completado = Signal(int, str)    # id, ruta del archivo final ("" si no se sabe)
     fallido = Signal(int, str)       # id, mensaje de error
 
     def __init__(self, id_descarga: int, url: str, carpeta: Path, formato: Formato,
@@ -53,13 +53,14 @@ class HiloDescarga(QThread):
         """Lo que está dentro de run() se ejecuta en el hilo secundario.
         Ojo: se arranca con hilo.start(), NUNCA llamando a run() directamente."""
         try:
-            descargar(self.url, self.carpeta, self.formato, self._al_progresar, self.conexiones)
+            ruta = descargar(self.url, self.carpeta, self.formato, self._al_progresar,
+                             self.conexiones)
         except DescargaCancelada:
             self.fallido.emit(self.id_descarga, "Cancelada")
         except Exception as error:  # noqa: BLE001 - cualquier fallo debe llegar a la tabla
             self.fallido.emit(self.id_descarga, _mensaje_corto(error))
         else:
-            self.completado.emit(self.id_descarga)
+            self.completado.emit(self.id_descarga, str(ruta) if ruta else "")
 
     @property
     def cancelando(self) -> bool:

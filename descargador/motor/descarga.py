@@ -38,6 +38,8 @@ class Progreso:
     velocidad: float | None     # bytes por segundo, o None si aún no se conoce
     directo: bool = False       # True = archivo normal (no vídeo): la calidad no aplica
     conexiones: int = 0         # conexiones recibiendo datos a la vez (archivos normales)
+    total: int | None = None    # tamaño en bytes (de la parte que se baja ahora), si se sabe
+    eta: float | None = None    # segundos que faltan, si se pueden calcular
 
 
 # Tipo del callback: recibe un Progreso y no devuelve nada.
@@ -82,6 +84,76 @@ FORMATOS = [
 FORMATO_POR_DEFECTO = "720p"  # lo que hacía prueba_motor.py
 
 
+@dataclass
+class OpcionesVideo:
+    """Ajustes de las descargas de vídeo que se eligen en Opciones. Hay UNA instancia
+    para todo el programa (OPCIONES_VIDEO, como el LIMITADOR): la interfaz la cambia y
+    todas las llamadas a yt-dlp la leen."""
+    navegador: str = ""               # cookies de este navegador ("" = ninguno)
+    subtitulos: bool = False
+    idiomas: str = "es,en"            # idiomas de los subtítulos, separados por comas
+    incrustar_subtitulos: bool = True  # dentro del MP4 (si no, como .srt al lado)
+    caratula: bool = True             # miniatura y datos (título, autor...) dentro del archivo
+
+
+OPCIONES_VIDEO = OpcionesVideo()
+
+# Navegadores de los que yt-dlp sabe leer las cookies. Clave para yt-dlp -> texto visible.
+NAVEGADORES = {"": "Ninguno", "firefox": "Firefox", "chrome": "Chrome", "edge": "Edge",
+               "brave": "Brave", "opera": "Opera", "vivaldi": "Vivaldi"}
+
+
+def _opciones_comunes() -> dict:
+    """Lo que llevan TODAS las llamadas a yt-dlp (descargar, leer listas, ver formatos).
+
+    cookiesfrombrowser: yt-dlp lee las cookies del navegador, es decir, tu sesión
+    iniciada en YouTube. Así puede bajar vídeos con restricción de edad, privados a los
+    que tienes acceso o de miembros, y YouTube pide menos veces "confirma que no eres un
+    bot". Las cookies se leen en tu equipo; no se envían a ningún sitio más que a la
+    propia web, como haría el navegador.
+    """
+    opciones = {"quiet": True}
+    if OPCIONES_VIDEO.navegador:
+        opciones["cookiesfrombrowser"] = (OPCIONES_VIDEO.navegador,)
+    return opciones
+
+
+def _postprocesadores(formato: Formato, ov: OpcionesVideo) -> tuple[dict, list[dict]]:
+    """Las opciones de subtítulos y los "postprocesadores" (pasos con FFmpeg tras bajar).
+
+    Devuelve (opciones extra para yt-dlp, lista de postprocesadores). Es una función pura
+    para poder probar cada combinación sin descargar nada.
+
+    El orden importa: los marcados "before_dl" se hacen antes de bajar el vídeo (sobre
+    los subtítulos y la miniatura, que se bajan primero); el resto, al final y en el
+    orden de la lista: convertir a MP3, incrustar subtítulos, datos, carátula.
+    """
+    extra, pasos = {}, []
+    if ov.subtitulos and not formato.solo_audio:
+        extra["writesubtitles"] = True
+        extra["writeautomaticsub"] = True    # los automáticos si no hay de verdad
+        extra["subtitleslangs"] = [i.strip() for i in ov.idiomas.split(",") if i.strip()]
+        if not ov.incrustar_subtitulos:
+            # Sueltos junto al vídeo, en .srt (el formato que entiende cualquier reproductor).
+            pasos.append({"key": "FFmpegSubtitlesConvertor", "format": "srt", "when": "before_dl"})
+    if ov.caratula:
+        extra["writethumbnail"] = True
+        # YouTube da las miniaturas en .webp, que un MP3 no admite como carátula: a .jpg.
+        pasos.append({"key": "FFmpegThumbnailsConvertor", "format": "jpg", "when": "before_dl"})
+    if formato.solo_audio:
+        pasos.append({"key": "FFmpegExtractAudio", "preferredcodec": "mp3",
+                      "preferredquality": "192"})
+    elif ov.subtitulos and ov.incrustar_subtitulos:
+        # Dentro del MP4 como pista de subtítulos que se activa en el reproductor.
+        pasos.append({"key": "FFmpegEmbedSubtitle", "already_have_subtitle": False})
+    if ov.caratula or formato.solo_audio:
+        pasos.append({"key": "FFmpegMetadata", "add_metadata": True})   # título, autor...
+    if ov.caratula:
+        # already_have_thumbnail=False: tras incrustarla, borra el .jpg suelto.
+        pasos.append({"key": "EmbedThumbnail", "already_have_thumbnail": False})
+    return extra, pasos
+
+
 def buscar_formato(id_formato: str) -> Formato:
     """Devuelve el Formato con ese id, o el de por defecto si no existe
     (por ejemplo, si guardamos uno que en una versión nueva hemos quitado)."""
@@ -93,8 +165,9 @@ def buscar_formato(id_formato: str) -> Formato:
 
 def descargar(url: str, carpeta: Path, formato: Formato,
               al_progresar: CallbackProgreso | None = None,
-              conexiones: int = archivo.CONEXIONES_POR_DEFECTO) -> None:
-    """Descarga `url` en `carpeta`. Punto de entrada único: decide el motor y lo usa.
+              conexiones: int = archivo.CONEXIONES_POR_DEFECTO) -> Path | None:
+    """Descarga `url` en `carpeta` y devuelve la ruta del archivo final (o None si no se
+    pudo saber). Punto de entrada único: decide el motor y lo usa.
 
     `conexiones`: cuántas conexiones a la vez usar con archivos normales, si el servidor
     lo permite (los vídeos los gestiona yt-dlp a su manera).
@@ -111,14 +184,14 @@ def descargar(url: str, carpeta: Path, formato: Formato,
             # Es un archivo: lo bajamos nosotros, con varias conexiones si se puede.
             def traducir(nombre, hecho, total, velocidad, activas):
                 porcentaje = hecho * 100 / total if total else None
+                eta = (total - hecho) / velocidad if total and velocidad else None
                 avisar(Progreso("descargando", nombre, "", porcentaje, velocidad,
-                                directo=True, conexiones=activas))
-            archivo.descargar(url, respuesta, carpeta, traducir, conexiones)
-            return
+                                directo=True, conexiones=activas, total=total, eta=eta))
+            return archivo.descargar(url, respuesta, carpeta, traducir, conexiones)
         respuesta.close()  # es una página: cerramos y dejamos que yt-dlp la analice
 
     try:
-        _descargar_con_yt_dlp(url, carpeta, formato, avisar)
+        return _descargar_con_yt_dlp(url, carpeta, formato, avisar)
     except Exception as error:
         if "Unsupported URL" in str(error):
             # Mensaje de yt-dlp poco claro para el usuario: lo traducimos.
@@ -170,12 +243,75 @@ def id_de_video(url: str) -> str | None:
 def info_de_video(url: str) -> dict:
     """Pregunta a yt-dlp por un vídeo SIN descargarlo: título, duración, etc.
     Lanza una excepción si el vídeo no existe o no está disponible."""
-    with YoutubeDL({"quiet": True, "noplaylist": True, "skip_download": True}) as ydl:
+    opciones = {**_opciones_comunes(), "noplaylist": True, "skip_download": True}
+    with YoutubeDL(opciones) as ydl:
         return ydl.extract_info(url, download=False)
 
 
+@dataclass
+class FormatoDisponible:
+    """Un formato concreto que ofrece la web para un vídeo (lo que lista "Formatos…")."""
+    id: str
+    tipo: str              # "Vídeo + audio", "Solo vídeo" o "Solo audio"
+    altura: int            # 0 si es solo audio
+    fps: float | None
+    codecs: str            # p. ej. "avc1 + mp4a"
+    contenedor: str        # mp4, webm, m4a...
+    tamano: int | None     # bytes (exacto o aproximado), si la web lo dice
+    bitrate: float | None  # kbit/s
+
+    @property
+    def resolucion(self) -> str:
+        if not self.altura:
+            return "—"
+        fps = f"{self.fps:g}" if self.fps and self.fps > 30 else ""
+        return f"{self.altura}p{fps}"
+
+
+def listar_formatos(url: str) -> tuple[str, list[FormatoDisponible]]:
+    """Título del vídeo y sus formatos, del mejor al peor. No descarga nada."""
+    info = info_de_video(url)
+    formatos = []
+    for f in info.get("formats") or []:
+        video = f.get("vcodec") not in (None, "none")
+        audio = f.get("acodec") not in (None, "none")
+        if not video and not audio:
+            continue   # "storyboards" (miniaturas de la barra de tiempo) y similares
+        codecs = " + ".join(c.split(".")[0] for c in (f.get("vcodec"), f.get("acodec"))
+                            if c and c != "none")
+        formatos.append(FormatoDisponible(
+            id=str(f["format_id"]),
+            tipo="Vídeo + audio" if video and audio else ("Solo vídeo" if video else "Solo audio"),
+            altura=f.get("height") or 0 if video else 0,
+            fps=f.get("fps"),
+            codecs=codecs,
+            contenedor=f.get("ext") or "",
+            tamano=f.get("filesize") or f.get("filesize_approx"),
+            bitrate=f.get("tbr"),
+        ))
+    # Primero los de más resolución; a igualdad, más bitrate. -x: ordenar al revés.
+    formatos.sort(key=lambda f: (-f.altura, -(f.bitrate or 0)))
+    return info.get("title") or url, formatos
+
+
+def formato_elegido(f: FormatoDisponible) -> Formato:
+    """Convierte un formato concreto en un Formato descargable.
+
+    Un formato "Solo vídeo" no tiene sonido: le añadimos el mejor audio (preferimos
+    M4A para que el MP4 resultante sea compatible con cualquier reproductor)."""
+    if f.tipo == "Solo vídeo":
+        selector = f"{f.id}+bestaudio[ext=m4a]/{f.id}+bestaudio"
+        nombre = f"{f.resolucion} {f.codecs} (+ mejor audio)"
+    else:
+        selector = f.id
+        nombre = f"{f.resolucion} {f.codecs}" if f.altura else f"Audio {f.codecs} ({f.contenedor})"
+    return Formato("propio_audio" if f.tipo == "Solo audio" else "propio_video",
+                   nombre.strip(), selector)
+
+
 def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
-                          al_progresar: CallbackProgreso) -> None:
+                          al_progresar: CallbackProgreso,
+                          info_prefabricada: dict | None = None) -> Path | None:
     """Descarga con yt-dlp, con la calidad indicada por `formato`.
 
     Es la misma lógica que prueba_motor.py, pero convertida en función:
@@ -216,35 +352,46 @@ def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
             al_progresar(progreso)
 
     opciones = {
+        **_opciones_comunes(),     # "**" mete aquí todas las claves de ese diccionario
         "outtmpl": str(carpeta / "%(title)s.%(ext)s"),
         "format": formato.selector,
         # Si el enlace es "watch?v=...&list=...", bajar SOLO ese vídeo. Las listas las
         # trocea antes la interfaz (ver listas.py) en una descarga por vídeo.
         "noplaylist": True,
         "progress_hooks": [hook],
-        "quiet": True,        # que yt-dlp no escriba en la consola...
-        "noprogress": True,   # ...ni su propia barra de progreso: ya tenemos la nuestra
+        "noprogress": True,   # que yt-dlp no pinte su propia barra: ya tenemos la nuestra
     }
     if LIMITADOR.velocidad > 0:
         # Con límite, bloques pequeños y fijos: yt-dlp los agranda solo hasta varios MB,
         # y el freno del hook llegaría "a golpes" (4 MB, espera de 4 s, 4 MB...).
         opciones["buffersize"] = LIMITADOR.bloque_recomendado(1024 * 1024)
         opciones["noresizebuffer"] = True
-    if formato.solo_audio:
-        # Los "postprocesadores" son pasos que yt-dlp ejecuta DESPUÉS de bajar el archivo,
-        # usando FFmpeg. Aquí: convertir a MP3 y escribir título/artista en el archivo.
-        opciones["postprocessors"] = [
-            {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"},
-            {"key": "FFmpegMetadata"},
-        ]
-    else:
+    # Los "postprocesadores" son pasos que yt-dlp ejecuta con FFmpeg alrededor de la
+    # descarga: convertir a MP3, incrustar subtítulos y carátula... (ver _postprocesadores)
+    extra, pasos = _postprocesadores(formato, OPCIONES_VIDEO)
+    opciones.update(extra)
+    opciones["postprocessors"] = pasos
+    if not formato.solo_audio:
         # Si hubo que unir vídeo y audio (o el vídeo no era MP4), el resultado será MP4.
         opciones["merge_output_format"] = "mp4"
     with YoutubeDL(opciones) as ydl:
-        ydl.download([url])
+        # extract_info(download=True) descarga igual que download(), pero además devuelve
+        # la información del vídeo, que incluye la ruta del archivo final (tras unir,
+        # convertir...). La necesitamos para "Abrir archivo".
+        if info_prefabricada is None:
+            info = ydl.extract_info(url, download=True)
+        else:
+            # Solo para las pruebas: la información del vídeo (con subtítulos y miniatura)
+            # ya hecha a mano, sin preguntar a ninguna web. yt-dlp la procesa igual.
+            info = ydl.process_ie_result(info_prefabricada, download=True)
+    ruta = None
+    descargas = (info or {}).get("requested_downloads") or []
+    if descargas and descargas[0].get("filepath"):
+        ruta = Path(descargas[0]["filepath"])
     # Terminado: yt-dlp ya ha borrado sus temporales al unir vídeo y audio. Las notas
     # ya no hacen falta.
     notas.unlink(missing_ok=True)
+    return ruta
 
 
 def descartar_parcial(url: str, carpeta: Path) -> bool:
@@ -320,7 +467,8 @@ def _traducir(d: dict) -> Progreso | None:
         descargado = d.get("downloaded_bytes") or 0
         total = d.get("total_bytes") or d.get("total_bytes_estimate")
         porcentaje = descargado * 100 / total if total else None
-        return Progreso("descargando", titulo, parte, porcentaje, d.get("speed"))
+        return Progreso("descargando", titulo, parte, porcentaje, d.get("speed"),
+                        total=total, eta=d.get("eta"))
 
     if d["status"] == "finished":
         # Esta parte terminó de bajar. Si falta unir vídeo+audio, FFmpeg trabaja ahora.
