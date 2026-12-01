@@ -21,8 +21,19 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from PySide6.QtCore import QItemSelectionModel, QSettings, QSize, Qt, QThread, QTimer, QUrl
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QIcon, QKeySequence
+from PySide6.QtCore import QItemSelectionModel, QPointF, QSettings, Qt, QThread, QTimer, QUrl
+from PySide6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QColor,
+    QDesktopServices,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+    QPolygonF,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -133,6 +144,32 @@ class ItemOrdenable(QTableWidgetItem):
         if a is None or b is None:
             return super().__lt__(otra)          # sin dato: por el texto, como siempre
         return a < b
+
+
+def icono_documento() -> QIcon:
+    """Una hoja con la esquina doblada y renglones de texto, dibujada con QPainter (así no
+    hace falta ningún archivo de imagen). Se dibuja a 32 px y Qt la reduce si hace falta."""
+    imagen = QPixmap(32, 32)
+    imagen.fill(Qt.transparent)
+    pintor = QPainter(imagen)
+    pintor.setRenderHint(QPainter.Antialiasing)
+    borde, doblez = QColor("#5f6b7a"), 9
+    # La hoja: un rectángulo al que le falta la esquina de arriba a la derecha.
+    hoja = QPolygonF([QPointF(6, 2), QPointF(26 - doblez, 2), QPointF(26, 2 + doblez),
+                      QPointF(26, 30), QPointF(6, 30)])
+    pintor.setPen(QPen(borde, 1.5))
+    pintor.setBrush(QColor("#ffffff"))
+    pintor.drawPolygon(hoja)
+    # La esquina doblada.
+    pintor.setBrush(QColor("#d5dbe3"))
+    pintor.drawPolygon(QPolygonF([QPointF(26 - doblez, 2), QPointF(26 - doblez, 2 + doblez),
+                                  QPointF(26, 2 + doblez)]))
+    # Los renglones, en azul.
+    pintor.setPen(QPen(QColor("#2f6fd6"), 2))
+    for y, ancho in ((14, 14), (19, 14), (24, 9)):
+        pintor.drawLine(QPointF(10, y), QPointF(10 + ancho, y))
+    pintor.end()
+    return QIcon(imagen)
 
 
 def formatear_fecha(iso: str) -> str:
@@ -528,6 +565,12 @@ class VentanaPrincipal(QMainWindow):
         self.accion_abrir_contenedora = QAction(icono(QStyle.SP_DirOpenIcon),
                                                 tr("Abrir carpeta contenedora"), self)
         self.accion_abrir_contenedora.triggered.connect(self.abrir_contenedora)
+        self.accion_abrir_web = QAction(tr("Abrir en el navegador"), self)
+        self.accion_abrir_web.setToolTip(tr("Abrir el enlace en el navegador (p. ej. si la web pide "
+                                            "comprobar que eres una persona)"))
+        self.accion_abrir_web.triggered.connect(
+            lambda: [QDesktopServices.openUrl(QUrl(self.descargas[i].url))
+                     for i in self._ids_seleccionados()[:10]])
         self.accion_copiar_enlace = QAction(tr("Copiar enlace"), self)
         self.accion_copiar_enlace.triggered.connect(self.copiar_enlace)
         self.accion_ver_progreso = QAction(icono(QStyle.SP_FileDialogContentsView), tr("Ver progreso"), self)
@@ -551,7 +594,8 @@ class VentanaPrincipal(QMainWindow):
         menu = self.menuBar().addMenu(tr("&Descargas"))
         for accion in (self.accion_ver_progreso, self.accion_huella, self.accion_descomprimir,
                        self.accion_abrir_archivo,
-                       self.accion_abrir_contenedora, self.accion_copiar_enlace, None,
+                       self.accion_abrir_contenedora, self.accion_copiar_enlace,
+                       self.accion_abrir_web, None,
                        self.accion_iniciar, self.accion_calidad, self.accion_reintentar,
                        self.accion_cancelar, self.accion_quitar, None,
                        self.accion_pausar, self.accion_limitar, self.accion_programador):
@@ -607,7 +651,8 @@ class VentanaPrincipal(QMainWindow):
         self.tabla.addActions([self.accion_ver_progreso, self.accion_huella, self.accion_descomprimir,
                                self.accion_abrir_archivo,
                                self.accion_abrir_contenedora,
-                               self.accion_copiar_enlace, separador, self.accion_iniciar,
+                               self.accion_copiar_enlace, self.accion_abrir_web, separador,
+                               self.accion_iniciar,
                                self.accion_calidad, self.accion_reintentar,
                                self.accion_cancelar, self.accion_quitar])
 
@@ -1395,18 +1440,14 @@ class VentanaPrincipal(QMainWindow):
                   categorias.SIN_TERMINAR: QStyle.SP_BrowserReload,
                   categorias.TERMINADAS: QStyle.SP_DialogApplyButton,
                   "Vídeo": QStyle.SP_MediaPlay, "Música": QStyle.SP_MediaVolume,
-                  "Documentos": QStyle.SP_FileIcon, "Programas": QStyle.SP_ComputerIcon,
+                  "Documentos": None, "Programas": QStyle.SP_ComputerIcon,
                   "Comprimidos": QStyle.SP_DriveFDIcon, "Imágenes": QStyle.SP_DesktopIcon,
                   "Otros": QStyle.SP_FileLinkIcon}
-        claves = [*categorias.POR_ESTADO, None, *categorias.POR_TIPO]   # None = separador
+        claves = [*categorias.POR_ESTADO, *categorias.POR_TIPO]
         for clave in claves:
-            if clave is None:
-                separador = QListWidgetItem()
-                separador.setFlags(Qt.NoItemFlags)   # ni se selecciona ni se pulsa
-                separador.setSizeHint(QSize(0, 10))  # un hueco de 10 píxeles de alto
-                lista.addItem(separador)
-                continue
-            item = QListWidgetItem(icono(iconos[clave]), "")
+            # El icono "archivo" de Qt es una hoja en blanco: para Documentos dibujamos uno.
+            item = QListWidgetItem(icono(iconos[clave]) if iconos[clave] is not None
+                                   else icono_documento(), "")
             item.setData(Qt.UserRole, clave)
             lista.addItem(item)
         self.categoria_actual = self.ajustes.value(AJUSTE_CATEGORIA, categorias.TODAS)
@@ -2047,6 +2088,7 @@ class VentanaPrincipal(QMainWindow):
         self.accion_abrir_archivo.setEnabled(una is not None and una.estado == "completada")
         self.accion_abrir_contenedora.setEnabled(una is not None)
         self.accion_copiar_enlace.setEnabled(bool(ids))
+        self.accion_abrir_web.setEnabled(bool(ids))
         self.accion_ver_progreso.setEnabled(una is not None)
         self.accion_huella.setEnabled(una is not None and una.estado == "completada")
         self.accion_descomprimir.setEnabled(

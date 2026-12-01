@@ -76,7 +76,7 @@ Si pegas el enlace de una **página web** (no de un archivo):
 - Si es una **página de descarga** (por ejemplo, la de un archivo de **MediaFire**, con su botón *Download*), el programa encuentra el botón y baja **el archivo al que apunta**. No hace falta buscar el enlace "más directo".
 - Si no, busca un vídeo en ella. Para ver todos los archivos que contiene, usa el **Capturador de enlaces**.
 
-Algunas webs están protegidas por **Cloudflare** y a veces piden comprobar en el navegador que eres una persona; un programa no puede pasar esa comprobación. Entonces el Descargador te lo dice: ábrela en el navegador y usa la **extensión** (botón derecho sobre el botón de descarga → *Descargar enlace con el Descargador*).
+Algunas webs están protegidas por **Cloudflare** y a veces piden comprobar en el navegador que eres una persona; un programa no puede pasar esa comprobación. Entonces el Descargador te lo dice: ábrela en el navegador (botón derecho sobre la fila → **Abrir en el navegador**, también en el capturador) y usa la **extensión** (botón derecho sobre el botón de descarga → *Descargar enlace con el Descargador*; o, con la casilla de la extensión *Enviar al Descargador las descargas del navegador*, basta con pulsar el botón de descarga).
 
 ## Capturador de enlaces
 

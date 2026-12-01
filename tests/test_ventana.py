@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QItemSelectionModel, QSettings
+from PySide6.QtCore import QItemSelectionModel, QSettings, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from descargador import historial
@@ -732,3 +732,33 @@ def test_calidad_de_cada_video_antes_de_iniciar(ventana):
     assert ventana.descargas[uno].formato == "1080p" and ventana.descargas[dos].formato == "mp3"
     assert ventana.tabla.item(ventana._fila_de(dos), vp.COL_FORMATO).text() == "Solo audio (MP3)"
     assert ventana.accion_iniciar.isEnabled() and not ventana.hilos  # siguen esperando «Iniciar»
+
+
+def test_categorias_sin_hueco_y_abrir_en_el_navegador(ventana, monkeypatch):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QTreeWidgetItem
+
+    # Categorías: todas seguidas (sin la fila vacía de separación) y todas con icono.
+    lista = ventana.lista_categorias
+    claves = [lista.item(i).data(Qt.UserRole) for i in range(lista.count())]
+    assert None not in claves and len(claves) == 10
+    assert all(not lista.item(i).icon().isNull() for i in range(lista.count()))
+
+    abiertas = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: abiertas.append(QUrl(url).toString()))
+    # En el capturador, también desde un paquete que dio "Error" (p. ej. Cloudflare).
+    panel = ventana.capturador
+    pagina = "https://www.mediafire.com/file/abc/archivo.rar"
+    provisional = QTreeWidgetItem(["…"])
+    provisional.setData(0, panel_rol_urls(), [pagina])
+    panel.arbol.addTopLevelItem(provisional)
+    panel._al_fallar(provisional, "Cloudflare")
+    provisional.setSelected(True)
+    panel._abrir_en_el_navegador()
+    assert abiertas == [pagina]
+
+
+def panel_rol_urls():
+    from descargador.ui.capturador import ROL_URLS
+    return ROL_URLS

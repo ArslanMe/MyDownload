@@ -76,7 +76,7 @@ If you paste the link of a **web page** (not a file):
 - If it is a **download page** (for example, the page of a **MediaFire** file, with its *Download* button), the program finds the button and downloads **the file it points to**. There is no need to look for the "more direct" link.
 - Otherwise, it looks for a video in it. To see all the files it contains, use the **Link grabber**.
 
-Some websites are protected by **Cloudflare** and sometimes ask to verify in the browser that you are human; a program cannot pass that check. Descargador then tells you: open it in the browser and use the **extension** (right-click the download button → *Download link with Descargador*).
+Some websites are protected by **Cloudflare** and sometimes ask to verify in the browser that you are human; a program cannot pass that check. Descargador then tells you: open it in the browser (right-click the row → **Open in browser**, also in the grabber) and use the **extension** (right-click the download button → *Download link with Descargador*; or, with the extension's *Send the browser's downloads to Descargador* checkbox, just click the download button).
 
 ## Link grabber
 
