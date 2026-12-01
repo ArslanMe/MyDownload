@@ -1,7 +1,7 @@
 ; Receta del instalador del Descargador para Inno Setup 6 (https://jrsoftware.org/isinfo.php).
 ;
 ; No se usa a mano: la usa construir.ps1 DESPUÉS de crear dist\Descargador con PyInstaller:
-;     ISCC.exe /DVersion=0.2.0 empaquetar\instalador.iss
+;     ISCC.exe /DVersion=0.3.0 empaquetar\instalador.iss
 ; Resultado: dist\Descargador-instalador.exe
 ;
 ; Un .iss es como un .ini: secciones [Así] con líneas "Clave=valor" o con parámetros
