@@ -9,6 +9,7 @@ Dos fases:
   2. comprobar(enlace): pregunta al servidor el tamaño y si el archivo sigue en línea,
      SIN descargarlo (petición HEAD). La interfaz lo hace con muchos a la vez.
 """
+import json
 import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -51,6 +52,9 @@ class Enlace:
     tamano: int | None = None          # bytes; None = desconocido
     disponible: bool | None = None     # True en línea, False fuera de línea, None sin comprobar
     detalle: str = ""                  # p. ej. el error si está fuera de línea
+    huella: str = ""                   # SHA-256 publicado (p. ej. en una Release de GitHub)
+    carpeta_relativa: str = ""         # subcarpeta dentro del paquete ("Index of": su árbol)
+    ya_en_lista: bool = False          # ya está en la lista de descargas (lo marca la interfaz)
 
     @property
     def es_video_web(self) -> bool:
@@ -62,7 +66,7 @@ class Captura:
     """El resultado de analizar un enlace: un "paquete" con su título y sus enlaces."""
     titulo: str
     enlaces: list[Enlace] = field(default_factory=list)
-    es_lista: bool = False      # True si es una lista de reproducción (irá a una subcarpeta)
+    es_lista: bool = False      # True si va a una subcarpeta con el título (listas, carpetas)
 
 
 # --------------------------------------------------------------------------
@@ -71,6 +75,9 @@ class Captura:
 
 def capturar(url: str) -> Captura:
     """OJO: se conecta a internet; desde la interfaz, llamarla en otro hilo."""
+    # Una Release de GitHub: sus archivos vienen de la API, con tamaño y huella.
+    if (release := _RELEASE_GITHUB.match(url)) is not None:
+        return _capturar_release(*release.groups())
     # Listas y canales de YouTube: reutilizamos lo que ya hace listas.py.
     if tipo_enlace(url) == "lista":
         lista = leer_lista(url)
@@ -98,6 +105,10 @@ def capturar(url: str) -> Captura:
 
     lector = _LectorDeEnlaces()
     lector.feed(html)
+    if _ES_LISTADO.match(lector.titulo):
+        # La página que un servidor genera para una carpeta ("Index of /pub/"): no es una
+        # página normal, sino el contenido de la carpeta. La recorremos entera.
+        return _capturar_carpeta(url_final, lector)
     base = urljoin(url_final, lector.base) if lector.base else url_final
 
     enlaces, vistos = [], set()
@@ -156,6 +167,145 @@ class _LectorDeEnlaces(HTMLParser):
     def handle_data(self, texto):
         if self._dentro_de_title:
             self.titulo += texto
+
+
+# --------------------------------------------------------------------------
+# Releases de GitHub
+# --------------------------------------------------------------------------
+
+API_GITHUB = "https://api.github.com"
+# github.com/<dueño>/<repo>/releases/tag/<etiqueta>   o   .../releases/latest
+# (?:...) agrupa sin "capturar"; los (...) normales sí se capturan: dueño, repo, etiqueta.
+_RELEASE_GITHUB = re.compile(
+    r"^https?://github\.com/([^/]+)/([^/]+)/releases/(?:tag/([^/?#]+)|latest)/?(?:[?#].*)?$")
+
+
+def _capturar_release(dueno: str, repo: str, etiqueta: str | None) -> Captura:
+    """Los archivos de una Release, con su tamaño y su huella SHA-256 (la API de GitHub
+    la publica): al descargarlos se comprobará que llegan íntegros."""
+    ruta = f"tags/{etiqueta}" if etiqueta else "latest"
+    respuesta = archivo.abrir(f"{API_GITHUB}/repos/{dueno}/{repo}/releases/{ruta}",
+                              cabeceras={"Accept": "application/vnd.github+json"})
+    with respuesta:
+        datos = json.load(respuesta)
+    enlaces = []
+    for a in datos.get("assets") or []:
+        enlace = _enlace_archivo(a["browser_download_url"])
+        enlace.nombre = a.get("name") or enlace.nombre
+        enlace.tamano = a.get("size")
+        enlace.disponible = True          # la API lo acaba de listar: no hace falta comprobarlo
+        digest = a.get("digest") or ""
+        if digest.startswith("sha256:"):
+            enlace.huella = digest.removeprefix("sha256:")
+        if enlace.tipo == TIPO_OTRO:
+            enlace.tipo = "Archivo"       # en una Release todo es descargable, aunque sea raro
+        enlaces.append(enlace)
+    titulo = f"{repo} {datos.get('tag_name') or etiqueta or ''}".strip()
+    return Captura(titulo, enlaces)
+
+
+# --------------------------------------------------------------------------
+# Carpetas de un servidor ("Index of /pub/")
+# --------------------------------------------------------------------------
+
+# El título que ponen Apache, nginx, IIS o el servidor de Python a estas páginas.
+_ES_LISTADO = re.compile(r"^\s*(Index of|Directory listing for)\s", re.IGNORECASE)
+MAX_NIVELES = 3      # subcarpetas de subcarpetas... como mucho 3 niveles por debajo
+MAX_CARPETAS = 100   # y como mucho 100 carpetas leídas: no recorremos un servidor entero
+
+
+def _capturar_carpeta(url: str, lector: "_LectorDeEnlaces") -> Captura:
+    """Todos los archivos de la carpeta y de sus subcarpetas, recordando en qué subcarpeta
+    está cada uno (carpeta_relativa) para descargarlos con el mismo árbol."""
+    raiz = url if url.endswith("/") else url + "/"
+    enlaces: list[Enlace] = []
+    pendientes = [(raiz, lector, 0)]          # (carpeta, su HTML ya leído o None, nivel)
+    leidas = 0
+    while pendientes and leidas < MAX_CARPETAS:
+        carpeta, leido, nivel = pendientes.pop(0)
+        if leido is None:
+            try:
+                with archivo.abrir(carpeta) as respuesta:
+                    leido = _LectorDeEnlaces()
+                    leido.feed(respuesta.read(MAX_HTML).decode("utf-8", errors="replace"))
+            except OSError:
+                continue          # una subcarpeta que no se deja leer: seguimos con el resto
+        leidas += 1
+        relativa = unquote(carpeta[len(raiz):]).rstrip("/")
+        for bruto in leido.enlaces:
+            absoluto = urldefrag(urljoin(carpeta, bruto.strip()))[0]
+            # Solo lo que está DENTRO de esta carpeta: ni "../" (la de arriba), ni otros
+            # sitios, ni los enlaces para ordenar la tabla ("?C=N;O=D" en Apache).
+            if not absoluto.startswith(carpeta) or absoluto == carpeta or "?" in absoluto:
+                continue
+            if absoluto.endswith("/"):
+                if nivel < MAX_NIVELES:
+                    pendientes.append((absoluto, None, nivel + 1))
+                continue
+            enlace = _enlace_archivo(absoluto)
+            if enlace.tipo == TIPO_OTRO:
+                enlace.tipo = "Archivo"   # en una carpeta, todo archivo es descargable
+            enlace.carpeta_relativa = relativa
+            if relativa:
+                enlace.nombre = f"{relativa}/{enlace.nombre}"   # se ve en qué subcarpeta está
+            enlaces.append(enlace)
+    nombre = unquote(PurePosixPath(urlparse(raiz).path).name) or urlparse(raiz).netloc
+    return Captura(nombre, enlaces, es_lista=True)
+
+
+# --------------------------------------------------------------------------
+# Volúmenes de un archivo partido
+# --------------------------------------------------------------------------
+
+# Las formas habituales de partir un archivo en volúmenes. Cada patrón da la "base"
+# (lo común a todas las partes) y el número de la parte.
+_VOLUMENES = [
+    re.compile(r"^(?P<base>.+)\.part(?P<n>\d+)\.rar$", re.IGNORECASE),        # x.part1.rar
+    re.compile(r"^(?P<base>.+\.(?:7z|zip|rar|tar))\.(?P<n>\d{3})$", re.IGNORECASE),  # x.7z.001
+    re.compile(r"^(?P<base>.+)\.r(?P<n>\d{2})$", re.IGNORECASE),               # x.r00 (+ x.rar)
+    re.compile(r"^(?P<base>.+)\.z(?P<n>\d{2})$", re.IGNORECASE),               # x.z01 (+ x.zip)
+]
+
+
+def _volumen(nombre: str) -> tuple[str, int] | None:
+    """("peli", 2) para "peli.part2.rar"; None si no es parte de un archivo partido."""
+    for patron in _VOLUMENES:
+        if (m := patron.match(nombre)) is not None:
+            return m["base"], int(m["n"])
+    return None
+
+
+def agrupar_volumenes(enlaces: list[Enlace]) -> tuple[list[tuple[str, list[int]]], list[int]]:
+    """Separa los archivos partidos en volúmenes de los demás. Trabaja con POSICIONES
+    (índices) para que la interfaz sepa qué fila es cuál.
+
+    Devuelve ([(nombre del grupo, índices de sus partes en orden), ...], índices del resto).
+    Solo cuenta como grupo si hay al menos 2 partes. Los esquemas antiguos (x.rar + x.r00,
+    x.zip + x.z01) incluyen también el x.rar / x.zip, que es la primera parte."""
+    grupos: dict[str, list[tuple[int, int]]] = {}
+    for i, e in enumerate(enlaces):
+        if (v := _volumen(PurePosixPath(e.nombre).name)) is not None:
+            base, numero = v
+            grupos.setdefault(base.lower(), []).append((numero, i))
+    # x.rar es la parte "-1" de x.r00, x.r01...; x.zip es la última de x.z01, x.z02...
+    for i, e in enumerate(enlaces):
+        ruta = PurePosixPath(e.nombre)
+        clave = str(ruta.with_suffix("")).lower()
+        if ruta.suffix.lower() in (".rar", ".zip") and clave in grupos and \
+                not any(j == i for _, j in grupos[clave]):
+            grupos[clave].append((-1 if ruta.suffix.lower() == ".rar" else 10**6, i))
+    resultado, usados = [], set()
+    for partes in grupos.values():
+        if len(partes) < 2:
+            continue
+        partes.sort()
+        indices = [i for _, i in partes]
+        usados.update(indices)
+        base = PurePosixPath(enlaces[indices[0]].nombre).name
+        nombre = _volumen(base)[0] if _volumen(base) else PurePosixPath(base).stem
+        resultado.append((f"{nombre} ({len(indices)} partes)", indices))
+    resto = [i for i in range(len(enlaces)) if i not in usados]
+    return resultado, resto
 
 
 def _clasificar(url: str) -> Enlace | None:
@@ -241,6 +391,8 @@ def parece_descargable(url: str) -> bool:
 
 def estado_de(enlace: Enlace) -> str:
     """Texto de disponibilidad para agrupar en el panel Vistas."""
+    if enlace.ya_en_lista:
+        return "Ya en tu lista"
     if enlace.disponible is None:
         return "Sin comprobar"
     return "En línea" if enlace.disponible else "Fuera de línea"

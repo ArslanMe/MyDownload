@@ -14,14 +14,14 @@ import math
 import json
 import re
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Callable
 
 from yt_dlp import YoutubeDL
 from yt_dlp.extractor import gen_extractor_classes
 
-from descargador.motor import archivo
+from descargador.motor import archivo, huellas
 from descargador.motor.limitador import LIMITADOR
 
 
@@ -169,9 +169,13 @@ def buscar_formato(id_formato: str) -> Formato:
 
 def descargar(url: str, carpeta: Path, formato: Formato,
               al_progresar: CallbackProgreso | None = None,
-              conexiones: int = archivo.CONEXIONES_POR_DEFECTO) -> Path | None:
+              conexiones: int = archivo.CONEXIONES_POR_DEFECTO,
+              huella_esperada: str = "") -> Path | None:
     """Descarga `url` en `carpeta` y devuelve la ruta del archivo final (o None si no se
     pudo saber). Punto de entrada único: decide el motor y lo usa.
+
+    `huella_esperada`: si se conoce la suma SHA-256 (u otra) del archivo, se comprueba al
+    terminar y, si no coincide, se lanza un error (ver _verificar).
 
     `conexiones`: cuántas conexiones a la vez usar con archivos normales, si el servidor
     lo permite (los vídeos los gestiona yt-dlp a su manera).
@@ -192,17 +196,41 @@ def descargar(url: str, carpeta: Path, formato: Formato,
                 avisar(Progreso("descargando", nombre, "", porcentaje, velocidad,
                                 directo=True, conexiones=activas, total=total, eta=eta,
                                 trozos=trozos))
-            return archivo.descargar(url, respuesta, carpeta, traducir, conexiones)
+            ruta = archivo.descargar(url, respuesta, carpeta, traducir, conexiones)
+            return _verificar(ruta, huella_esperada, avisar)
         respuesta.close()  # es una página: cerramos y dejamos que yt-dlp la analice
 
     try:
-        return _descargar_con_yt_dlp(url, carpeta, formato, avisar)
+        ruta = _descargar_con_yt_dlp(url, carpeta, formato, avisar)
     except Exception as error:
         if "Unsupported URL" in str(error):
             # Mensaje de yt-dlp poco claro para el usuario: lo traducimos.
             raise ValueError("Es una página web sin vídeo. Para ver los archivos que contiene, "
                              "usa la pestaña «Capturador de enlaces»") from error
         raise
+    return _verificar(ruta, huella_esperada, avisar)
+
+
+NO_COINCIDE = "La suma de comprobación no coincide"
+
+
+def _verificar(ruta: Path | None, esperada: str, avisar: CallbackProgreso) -> Path | None:
+    """Si sabemos qué huella debe tener el archivo, la calculamos y comparamos.
+
+    Si no coincide, el archivo llegó dañado o no es el que se publicó (incluso podría
+    haber sido manipulado): lanzamos un error para que la descarga quede en "Error". No
+    lo borramos: el usuario decide. NO_COINCIDE está entre los errores definitivos, así
+    que no se reintenta solo (repetir la descarga daría el mismo archivo)."""
+    if not esperada or ruta is None or not ruta.is_file():
+        return ruta
+
+    def progreso(leido, total):
+        avisar(Progreso("procesando", ruta.name, "", leido * 100 / total if total else None,
+                        None, directo=True))
+
+    if not huellas.coincide(ruta, esperada, progreso):
+        raise ValueError(f"{NO_COINCIDE}: el archivo puede estar dañado o no ser el publicado")
+    return ruta
 
 
 # Errores que NO se arreglan reintentando: el enlace no existe, no tenemos permiso, el
@@ -211,6 +239,7 @@ def descargar(url: str, carpeta: Path, formato: Formato,
 # sí son temporales, por eso la expresión los excluye.
 _DEFINITIVOS = re.compile(
     r"(?i)HTTP Error 4(?!08|29)\d\d|página web sin vídeo|Unsupported URL|Video unavailable"
+    r"|suma de comprobación no coincide"
     r"|Private video|video is private|has been removed|no longer available|Ya existe")
 
 
@@ -233,6 +262,7 @@ def es_sitio_de_video(url: str) -> bool:
     return any(e.suitable(url) for e in _extractores_de_sitios())
 
 
+@lru_cache(maxsize=8192)   # recuerda la respuesta de cada enlace (cuesta ~2 ms calcularla)
 def id_de_video(url: str) -> str | None:
     """Identificador único de un vídeo, sea cual sea la forma del enlace.
 

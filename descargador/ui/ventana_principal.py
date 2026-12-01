@@ -64,6 +64,7 @@ from descargador.motor.descarga import (
     formatear_tiempo,
     formatear_velocidad,
     formato_elegido,
+    id_de_video,
 )
 from descargador.motor import archivo
 from descargador.motor.limitador import LIMITADOR
@@ -78,6 +79,7 @@ from descargador.ui.hilo_analisis import HiloAnalisis
 from descargador.ui.acerca import DialogoAcercaDe
 from descargador.ui.actualizacion import DialogoVersionNueva, HiloBuscarVersion
 from descargador.ui.ayuda import DialogoAyuda
+from descargador.ui.huella import DialogoHuella
 from descargador.ui.formatos import DialogoFormatos, HiloFormatos
 from descargador.ui.progreso import DialogoProgreso
 from descargador.ui.hilo_descarga import HiloDescarga
@@ -343,6 +345,7 @@ class VentanaPrincipal(QMainWindow):
         self.pestanas.addTab(self.capturador, "Capturador de enlaces")
         self.setCentralWidget(self.pestanas)
         self.capturador.anadir_a_descargas.connect(self.al_anadir_desde_capturador)
+        self.capturador.ya_en_lista = self._ya_en_lista
         self.capturador.aviso.connect(self.al_avisar_capturador)
         # Al entrar en una pestaña, quitamos el contador de novedades de su título.
         self.pestanas.currentChanged.connect(self._al_cambiar_pestana)
@@ -471,6 +474,10 @@ class VentanaPrincipal(QMainWindow):
         self.accion_ver_progreso = QAction(icono(QStyle.SP_FileDialogContentsView), "Ver progreso", self)
         self.accion_ver_progreso.setToolTip("Ventana con los detalles y los trozos de cada conexión")
         self.accion_ver_progreso.triggered.connect(self.ver_progreso)
+        self.accion_huella = QAction("Comprobar suma (SHA-256)…", self)
+        self.accion_huella.setToolTip("Calcular la suma de comprobación del archivo y compararla "
+                                      "con la que publica la web")
+        self.accion_huella.triggered.connect(self.comprobar_huella)
 
         # Barra de menús, como en IDM: aquí están TODAS las acciones. Una QAction puede
         # estar a la vez en un menú, en la barra de herramientas y en el botón derecho.
@@ -480,7 +487,7 @@ class VentanaPrincipal(QMainWindow):
         menu.addSeparator()
         menu.addAction("Salir", self.salir)
         menu = self.menuBar().addMenu("&Descargas")
-        for accion in (self.accion_ver_progreso, self.accion_abrir_archivo,
+        for accion in (self.accion_ver_progreso, self.accion_huella, self.accion_abrir_archivo,
                        self.accion_abrir_contenedora, self.accion_copiar_enlace, None, self.accion_reintentar, self.accion_cancelar, self.accion_quitar, None,
                        self.accion_pausar, self.accion_limitar, self.accion_programador):
             menu.addSeparator() if accion is None else menu.addAction(accion)
@@ -530,7 +537,7 @@ class VentanaPrincipal(QMainWindow):
         self.tabla.setContextMenuPolicy(Qt.ActionsContextMenu)
         separador = QAction(self)
         separador.setSeparator(True)
-        self.tabla.addActions([self.accion_ver_progreso, self.accion_abrir_archivo,
+        self.tabla.addActions([self.accion_ver_progreso, self.accion_huella, self.accion_abrir_archivo,
                                self.accion_abrir_contenedora,
                                self.accion_copiar_enlace, separador, self.accion_reintentar,
                                self.accion_cancelar, self.accion_quitar])
@@ -660,12 +667,25 @@ class VentanaPrincipal(QMainWindow):
         try:
             for enlace, subcarpeta in seleccion:
                 carpeta = carpeta_para_lista(self.carpeta, subcarpeta) if subcarpeta else self.carpeta
-                self._encolar(enlace.nombre, enlace.url, carpeta, formato,
-                              directo=not enlace.es_video_web, es_video=enlace.es_video_web)
+                # De una carpeta "Index of": respetamos su árbol (docs/viejos/...).
+                for parte in Path(enlace.carpeta_relativa).parts:
+                    carpeta = carpeta_para_lista(carpeta, parte)
+                nombre = Path(enlace.nombre).name if enlace.carpeta_relativa else enlace.nombre
+                self._encolar(nombre, enlace.url, carpeta, formato,
+                              directo=not enlace.es_video_web, es_video=enlace.es_video_web,
+                              huella=enlace.huella)
         finally:
             self.tabla.setUpdatesEnabled(True)
         self.pestanas.setCurrentIndex(0)  # mostramos la pestaña Descargas
         self.statusBar().showMessage(f"{len(seleccion)} enlace(s) añadido(s) a la cola", 5000)
+
+    def _ya_en_lista(self, enlace) -> bool:
+        """¿Está ya este enlace en la lista de descargas? Los vídeos se comparan por su id
+        (youtu.be/x y watch?v=x son el mismo); los archivos, por el enlace."""
+        def clave(url: str, es_video: bool | None) -> str:
+            return (id_de_video(url) if es_video else None) or url
+        buscada = clave(enlace.url, enlace.es_video_web)
+        return any(clave(d.url, d.es_video) == buscada for d in self.descargas.values())
 
     def al_avisar_capturador(self, mensaje: str) -> None:
         self.statusBar().showMessage(mensaje, 5000)
@@ -736,10 +756,10 @@ class VentanaPrincipal(QMainWindow):
     # ---- La cola ----
 
     def _encolar(self, nombre: str, url: str, carpeta: Path, formato: Formato,
-                 directo: bool = False, es_video: bool | None = None) -> None:
+                 directo: bool = False, es_video: bool | None = None, huella: str = "") -> None:
         """Añade una fila "En cola" y, si hay hueco, la arranca enseguida."""
         d = Descarga(url=url, nombre=nombre, carpeta=str(carpeta), formato=formato.id,
-                     directo=directo, es_video=es_video)
+                     directo=directo, es_video=es_video, huella=huella)
         if formato.id.startswith("propio"):     # un formato concreto de "Formatos…"
             d.formato_propio, d.formato_nombre = formato.selector, formato.nombre
         id_descarga = self._agregar(d)
@@ -762,7 +782,7 @@ class VentanaPrincipal(QMainWindow):
         formato = (Formato(d.formato, d.formato_nombre, d.formato_propio) if d.formato_propio
                    else buscar_formato(d.formato))
         hilo = HiloDescarga(id_descarga, d.url, Path(d.carpeta), formato,
-                            self.selector_conexiones.value())
+                            self.selector_conexiones.value(), d.huella)
         # Conectamos las señales del hilo con métodos de la ventana. Como el hilo emite
         # desde otro hilo, Qt pone cada aviso "en cola" y lo ejecuta en el hilo principal.
         hilo.progreso.connect(self.al_progresar)
@@ -831,6 +851,9 @@ class VentanaPrincipal(QMainWindow):
             return
         d = self.descargas[id_descarga]
         d.reintentos = 0
+        # Si había huella esperada y hemos llegado aquí, es que el motor la comprobó y
+        # coincide (si no, habría fallado con "La suma de comprobación no coincide").
+        d.verificada = bool(d.huella)
         if ruta:
             d.ruta = ruta
             self.tabla.item(fila, COL_NOMBRE).setToolTip(f"{ruta}\n{d.url}")
@@ -1310,7 +1333,7 @@ class VentanaPrincipal(QMainWindow):
 
         self._poner(fila, COL_VELOCIDAD, "—")
         self._poner(fila, COL_RESTANTE, "—")
-        self._poner(fila, COL_ESTADO, ESTADOS[d.estado])
+        self._poner(fila, COL_ESTADO, self._texto_estado(d))
         self.tabla.item(fila, COL_ESTADO).setToolTip(d.mensaje)
 
         self.tabla.setRowHidden(fila, not categorias.pertenece(d, self.categoria_actual))
@@ -1325,7 +1348,7 @@ class VentanaPrincipal(QMainWindow):
         fila = self._fila_de(id_descarga)
         if fila is not None:
             item = self.tabla.item(fila, COL_ESTADO)
-            item.setText(ESTADOS[estado])
+            item.setText(self._texto_estado(d))
             item.setToolTip(d.mensaje)    # el detalle del error al pasar el ratón
             self.tabla.item(fila, COL_VELOCIDAD).setText("—")
             self.tabla.item(fila, COL_RESTANTE).setText("—")
@@ -1580,6 +1603,22 @@ class VentanaPrincipal(QMainWindow):
         self.ventana_ayuda.raise_()
         self.ventana_ayuda.activateWindow()
 
+    @staticmethod
+    def _texto_estado(d: Descarga) -> str:
+        """El texto de la columna Estado: "Completado ✓" si se comprobó su suma SHA-256."""
+        if d.estado == "completada" and d.verificada:
+            return f"{ESTADOS[d.estado]} ✓"
+        return ESTADOS[d.estado]
+
+    def comprobar_huella(self) -> None:
+        d = self._seleccionada()
+        if d is None or d.estado != "completada":
+            return
+        if not d.ruta or not Path(d.ruta).is_file():
+            self.statusBar().showMessage("No se encuentra el archivo descargado", 5000)
+            return
+        DialogoHuella(Path(d.ruta), d.huella, self).exec()
+
     def _poner_estado(self, id_descarga: int, texto: str) -> None:
         """Texto temporal ("Cancelando…") que no cambia el estado guardado."""
         fila = self._fila_de(id_descarga)
@@ -1605,6 +1644,7 @@ class VentanaPrincipal(QMainWindow):
         self.accion_abrir_contenedora.setEnabled(una is not None)
         self.accion_copiar_enlace.setEnabled(bool(ids))
         self.accion_ver_progreso.setEnabled(una is not None)
+        self.accion_huella.setEnabled(una is not None and una.estado == "completada")
         self.accion_cancelar.setEnabled(bool(cancelables))
         self.accion_quitar.setEnabled(bool(ids))
 

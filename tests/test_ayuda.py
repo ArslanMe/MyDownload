@@ -29,7 +29,8 @@ def test_buscar_sin_tildes_ni_mayusculas():
 FUNCIONES = ["Formatos…", "Listas y canales", "subtítulos", "sesión", "Capturador",
              "Vistas", "portapapeles", "Categorías", "ventana de progreso", "Conexiones",
              "Pausar cola", "Limitar velocidad", "Reintentar", "Programador", "apagar",
-             "bandeja", "Tema", "Actualizaciones", "F1", "Supr", "Problemas frecuentes"]
+             "bandeja", "Tema", "Actualizaciones", "volúmenes", "Ya en tu lista", "Index of",
+             "Releases de GitHub", "Comprobar suma", "SHA-256", "F1", "Supr", "Problemas frecuentes"]
 
 
 @pytest.mark.parametrize("funcion", FUNCIONES)

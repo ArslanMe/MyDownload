@@ -69,6 +69,20 @@ Puedes pegar **varios enlaces a la vez** (un texto con muchos enlaces): se agrup
 
 Con el botón derecho: marcar o desmarcar la selección, **copiar enlaces** (Ctrl+C) y **quitar** (Supr).
 
+### Enlaces especiales que el capturador entiende
+
+- **Archivos partidos en volúmenes** (`peli.part1.rar`, `peli.part2.rar`…, `datos.7z.001`, `.002`…, `viejo.rar` + `viejo.r00`…, `copia.zip` + `copia.z01`…): cada grupo va a **su propio paquete** ("peli (3 partes)"), para marcarlos o desmarcarlos todos de una vez. Hacen falta todas las partes para descomprimir.
+- **Ya en tu lista**: si un enlace ya está en la lista de descargas, sale **en cursiva y desmarcado**, para no bajarlo dos veces. Puedes marcarlo igualmente si quieres.
+- **Carpetas de un servidor** (las páginas "Index of /…"): se leen también sus **subcarpetas** (hasta 3 niveles) y al descargar se crea **el mismo árbol de carpetas** dentro de una carpeta con el nombre de la del servidor.
+- **Releases de GitHub** (`github.com/usuario/proyecto/releases/tag/v1.0` o `…/releases/latest`): aparecen todos sus archivos con su **tamaño** y su **suma SHA-256**, que se comprueba sola al terminar la descarga.
+
+## Sumas de comprobación (SHA-256)
+
+Una **suma de comprobación** (o *huella*, *hash*) es un código que sale del contenido del archivo: si cambia un solo byte, la suma es completamente distinta. Muchas webs publican la suma de sus archivos para que compruebes que lo descargado es **exactamente** lo que publicaron (ni dañado por el camino, ni cambiado por otro).
+
+- **Automática**: cuando la suma se conoce (p. ej. en una Release de GitHub), el programa la comprueba al terminar. Si coincide, el estado es **Completado ✓**. Si no coincide, la descarga queda en **Error** ("La suma de comprobación no coincide") y no se reintenta sola: no abras ese archivo.
+- **A mano**: botón derecho sobre una descarga completada → **Comprobar suma (SHA-256)…** (también en el menú Descargas). Se calcula la suma del archivo; pega la que publica la web y verás **✓ Coincide** en verde o **✗ NO coincide** en rojo. Al pegarla se elige solo el algoritmo por su longitud (**MD5**, **SHA-1**, **SHA-256** o **SHA-512**). Con **Copiar** te llevas la suma calculada.
+
 ## La lista de descargas
 
 **Columnas**: Nombre, Tamaño, Progreso, Velocidad, Tiempo restante, Estado, Formato y fecha en que se añadió. **Pulsa el título** de una columna para ordenar por ella; pulsa otra vez para invertir el orden.

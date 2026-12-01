@@ -18,6 +18,10 @@ Pega un enlace y el programa decide cómo bajarlo:
   - **Vigilar portapapeles**: al copiar (Ctrl+C) un enlace de vídeo o de archivo en el navegador, aparece solo en el capturador. Las páginas normales no se capturan solas, para no llenarlo de ruido.
   - Puedes pegar **varios enlaces a la vez** (un texto con muchos enlaces): se agrupan en un paquete.
   - Botón derecho: marcar, desmarcar, copiar enlaces (Ctrl+C) y quitar (Supr).
+  - **Volúmenes** (`.part1.rar`, `.7z.001`, `.r00`, `.z01`…) agrupados en su propio paquete; los enlaces que **ya están en tu lista** salen desmarcados.
+  - **Carpetas "Index of /"** de un servidor, con sus subcarpetas: se descargan con el mismo árbol.
+  - **Releases de GitHub**: todos sus archivos con tamaño y suma SHA-256.
+- **Sumas de comprobación**: si se conoce la SHA-256 de un archivo (p. ej. en una Release de GitHub), se comprueba sola al terminar (**Completado ✓**). Y con *Comprobar suma (SHA-256)…* calculas la de cualquier descarga (MD5, SHA-1, SHA-256 o SHA-512) y la comparas con la que publica la web.
 - **Varias conexiones por descarga** (archivos normales): si el servidor lo permite, el archivo se baja en trozos por varias conexiones a la vez (8 por defecto, ajustable de 1 a 16 en la barra). En servidores que limitan la velocidad de cada conexión, va varias veces más rápido.
 - **Reanudar**: una descarga cancelada, cortada o interrumpida al cerrar el programa sigue **por donde iba** con *Reintentar*, sin volver a bajar lo que ya tenía, **también los vídeos**. Antes de continuar un archivo se comprueba que no ha cambiado en el servidor; si cambió, empieza de cero.
 - **Programador** (*Descargas → Programador…*): empezar a una hora los días elegidos, parar a otra y, al terminar, cerrar el programa, suspender, hibernar o apagar el equipo (con una cuenta atrás de 60 s que se puede cancelar). También "al terminar las descargas actuales, solo esta vez". **Pausar cola** detiene todo sin perder lo bajado.
@@ -131,7 +135,9 @@ descargador/
 │   ├── segmentos.py           Planificador: qué trozo del archivo baja cada conexión
 │   ├── limitador.py           Limitador de velocidad global ("cubo de fichas")
 │   ├── listas.py              Lee listas de reproducción y canales
-│   ├── capturador.py          Busca enlaces en una página y comprueba tamaño/disponibilidad
+│   ├── capturador.py          Busca enlaces en una página (y en carpetas "Index of" y Releases
+│   │                          de GitHub), agrupa volúmenes y comprueba tamaño/disponibilidad
+│   ├── huellas.py             Sumas de comprobación (SHA-256, SHA-1, MD5, SHA-512)
 │   └── actualizador.py        Actualización automática de yt-dlp
 └── ui/                        Interfaz PySide6
     ├── ventana_principal.py   Ventana, pestañas, tabla de descargas, cola y acciones
@@ -143,6 +149,7 @@ descargador/
     ├── programador.py         Diálogos del programador y de la cuenta atrás
     ├── formatos.py            Diálogo "Formatos…" de un vídeo
     ├── progreso.py            Ventana de progreso con los trozos de cada conexión
+    ├── huella.py              Diálogo "Comprobar suma…"
     ├── ayuda.py               Ventana de ayuda (lee recursos/ayuda.md)
     ├── acerca.py              "Acerca del Descargador": versión, autor y licencias
     ├── actualizacion.py       Aviso de versión nueva y su descarga
