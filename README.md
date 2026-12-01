@@ -122,16 +122,14 @@ También se construye solo en GitHub (**Actions → Construir .exe**) en cada pu
 
 ### Publicar una versión
 
-Antes, sube el número de versión en `descargador/__init__.py` (`__version__ = "0.3.0"`) y usa **el mismo** en la etiqueta (`v0.3.0`). Si no coinciden, GitHub Actions se niega a publicar: el programa se creería de otra versión.
+**Es automático:** sube el número de versión en `descargador/__init__.py` (por ejemplo `__version__ = "0.4.0"`) dentro del PR y fusiónalo. Al llegar a `main`, GitHub Actions ve que aún no existe la Release `v0.4.0` y entonces:
 
-**Desde la página de GitHub:** *Releases → Draft a new release*, escribe la etiqueta (por ejemplo `v0.1.0`) y elige *Create new tag on publish*, con `main` como destino, y pulsa *Publish release*. GitHub Actions construye el `.exe`, lo prueba y adjunta `Descargador-instalador.exe` y `Descargador-windows.zip` a esa Release en unos minutos.
+1. construye el `.exe`, lo prueba y prueba el instalador;
+2. crea la etiqueta `v0.4.0` y publica la Release con `Descargador-instalador.exe`, `Descargador-windows.zip` y `Descargador-extension.zip`, y unas notas con los PR fusionados desde la versión anterior.
 
-**Desde la terminal:** lo mismo, subiendo la etiqueta:
+Tarda unos 15 minutos. Si fusionas un PR **sin** cambiar la versión, no se publica nada (ni se construye): así decides tú cuándo sale una versión.
 
-```powershell
-git tag v1.0.0
-git push origin v1.0.0
-```
+**A mano** (por si alguna vez hace falta): *Releases → Draft a new release*, etiqueta `v` + la versión de `__init__.py`, *Create new tag on publish* sobre `main`, y *Publish release*; o desde la terminal con `git tag v0.4.0` y `git push origin v0.4.0`. La etiqueta debe coincidir con `__version__`: si no, GitHub Actions se niega a publicar, porque el programa se creería de otra versión.
 
 **Cómo sigue actualizándose yt-dlp dentro del .exe:** yt-dlp no va "congelado" dentro del ejecutable, sino como un archivo `.whl` junto a él. Al arrancar, el programa usa el más nuevo entre ese y el que haya descargado el actualizador.
 

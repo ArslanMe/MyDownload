@@ -2,25 +2,64 @@
 #
 # Cuándo se ejecuta:
 #   - En cada pull request: comprueba que el .exe se sigue pudiendo construir.
+#   - Al fusionar en main: si __version__ (descargador/__init__.py) es NUEVA (aún no hay
+#     una Release "v<versión>"), construye y PUBLICA la Release sola, con su etiqueta.
+#     Para sacar una versión basta con subir __version__ en el PR y fusionarlo. Si la
+#     versión no cambió, no hace nada (ni siquiera construye).
 #   - A mano: pestaña "Actions" -> "Construir .exe" -> "Run workflow".
-#   - Al crear una etiqueta "v..." (p. ej. v1.0.0), con "git push" o publicando una
-#     Release desde la página de GitHub: además adjunta a esa Release el instalador
-#     (Descargador-instalador.exe) y la versión portable (Descargador-windows.zip).
+#   - Al crear a mano una etiqueta "v..." (p. ej. v1.0.0), con "git push" o publicando
+#     una Release desde la página de GitHub: adjunta los archivos a esa Release.
 #
-# Los dos quedan en la página de cada ejecución, en "Artifacts".
+# Lo construido queda en la página de cada ejecución, en "Artifacts".
 name: Construir .exe
 
 on:
   pull_request:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*", "V*"]   # los patrones distinguen mayúsculas: aceptamos v0.1.0 y V0.1.0
 
 permissions:
-  contents: write   # necesario solo para publicar la Release al subir una etiqueta
+  contents: write   # para publicar la Release (y crear su etiqueta)
+
+# Si se fusionan dos PR seguidos, que no publiquen a la vez la misma versión.
+concurrency:
+  group: construir-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  # Un paso rápido (Linux, segundos): ¿hay que publicar una versión nueva?
+  decidir:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publicar: ${{ steps.version.outputs.publicar }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c "import descargador; print(descargador.__version__)")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          publicar=false
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            # ¿Existe ya la Release (o la etiqueta) de esta versión?
+            if gh release view "v$version" > /dev/null 2>&1 \
+               || git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+              echo "La versión $version ya está publicada: no hay nada que hacer."
+            else
+              echo "Versión nueva: $version. Se construirá y se publicará v$version."
+              publicar=true
+            fi
+          fi
+          echo "publicar=$publicar" >> "$GITHUB_OUTPUT"
+
   windows:
+    needs: decidir
+    # En main solo si hay versión nueva; en los demás casos (PR, a mano, etiqueta), siempre.
+    if: github.ref != 'refs/heads/main' || github.event_name != 'push' || needs.decidir.outputs.publicar == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -75,21 +114,30 @@ jobs:
             dist/autoprueba*.txt
             dist/instalador.log
 
-      - name: Publicar Release (solo con etiquetas v...)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publicar Release (versión nueva en main, o etiqueta v...)
+        if: startsWith(github.ref, 'refs/tags/v') || needs.decidir.outputs.publicar == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        # Dos casos:
-        #  - La etiqueta se subió con "git push": la Release aún no existe -> la creamos.
-        #  - La Release se creó desde la página de GitHub (que crea la etiqueta a la vez):
-        #    ya existe -> solo le subimos los archivos (--clobber: reemplaza si ya estaban).
+          VERSION: ${{ needs.decidir.outputs.version }}
+        # Tres casos:
+        #  - Fusión en main con versión nueva: creamos la Release y su etiqueta v<versión>
+        #    sobre este mismo commit (--target). Las notas (--generate-notes) las escribe
+        #    GitHub con la lista de PR fusionados desde la versión anterior.
+        #  - Etiqueta subida a mano con "git push": la Release aún no existe -> la creamos.
+        #  - Release creada desde la página de GitHub (crea la etiqueta a la vez): ya
+        #    existe -> solo le subimos los archivos (--clobber: reemplaza si ya estaban).
+        # (Una etiqueta creada aquí, con el token de GitHub Actions, no vuelve a lanzar
+        # este workflow: GitHub lo evita a propósito, así no se construye dos veces.)
         run: |
           $archivos = @("dist/Descargador-instalador.exe", "dist/Descargador-windows.zip",
                         "dist/Descargador-extension.zip")
-          gh release view $env:GITHUB_REF_NAME *> $null
+          $etiqueta = if ($env:GITHUB_REF -like "refs/tags/*") { $env:GITHUB_REF_NAME } else { "v$env:VERSION" }
+          gh release view $etiqueta *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:GITHUB_REF_NAME @archivos --clobber
+            gh release upload $etiqueta @archivos --clobber
           } else {
-            gh release create $env:GITHUB_REF_NAME @archivos --generate-notes
+            gh release create $etiqueta @archivos --target $env:GITHUB_SHA --title $etiqueta --generate-notes
           }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output "Publicada la Release $etiqueta"
