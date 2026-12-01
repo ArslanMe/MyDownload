@@ -13,6 +13,8 @@ Flujo de una descarga:
 La lista completa se guarda en disco (historial.py) y se recupera al abrir.
 """
 import math
+import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -56,6 +58,8 @@ from descargador.motor.descarga import (
     descartar_parcial,
     es_error_definitivo,
     es_sitio_de_video,
+    formato_elegido,
+    OPCIONES_VIDEO,
     formatear_velocidad,
 )
 from descargador.motor import archivo
@@ -68,13 +72,56 @@ from descargador.ui.bandeja import Bandeja
 from descargador.ui.capturador import PanelCapturador
 from descargador.ui.hilo_actualizacion import HiloActualizacion
 from descargador.ui.hilo_analisis import HiloAnalisis
+from descargador.ui.formatos import DialogoFormatos, HiloFormatos
 from descargador.ui.hilo_descarga import HiloDescarga
+from descargador.motor.capturador import formatear_tamano
 
 # Columnas de la tabla. Guardamos los índices en constantes para no usar "números mágicos".
 # Gracias a esto, añadir la columna "Formato" solo ha obligado a tocar estas dos líneas:
 # todo el código usa COL_PROGRESO, etc., nunca el número a pelo.
-COLUMNAS = ["Nombre", "Formato", "Progreso", "Velocidad", "Estado"]
-COL_NOMBRE, COL_FORMATO, COL_PROGRESO, COL_VELOCIDAD, COL_ESTADO = range(len(COLUMNAS))
+COLUMNAS = ["Nombre", "Tamaño", "Progreso", "Velocidad", "Restante", "Estado", "Formato", "Añadido"]
+(COL_NOMBRE, COL_TAMANO, COL_PROGRESO, COL_VELOCIDAD, COL_RESTANTE, COL_ESTADO, COL_FORMATO,
+ COL_ANADIDO) = range(len(COLUMNAS))
+
+# Dato "invisible" de cada celda con el que se ORDENA la columna: un número (bytes,
+# porcentaje, segundos) o un texto ISO de fecha. Si no, "9 MB" iría antes que "10 MB"
+# (ordenando como texto, "9" > "1").
+ROL_ORDEN = Qt.UserRole + 1
+
+
+class ItemOrdenable(QTableWidgetItem):
+    """Una celda que se ordena por su dato ROL_ORDEN en vez de por su texto.
+
+    Qt ordena comparando celdas con el operador "<". En Python, "<" llama al método
+    __lt__ ("less than"): si lo redefinimos, decidimos cómo se ordena."""
+
+    def __lt__(self, otra: QTableWidgetItem) -> bool:
+        a, b = self.data(ROL_ORDEN), otra.data(ROL_ORDEN)
+        if a is None or b is None:
+            return super().__lt__(otra)          # sin dato: por el texto, como siempre
+        return a < b
+
+
+def formatear_tiempo(segundos: float | None) -> str:
+    """125 -> "2 min 5 s"; 3700 -> "1 h 1 min"."""
+    if segundos is None or segundos < 0:
+        return "—"
+    segundos = int(segundos)
+    if segundos < 60:
+        return f"{segundos} s"
+    if segundos < 3600:
+        return f"{segundos // 60} min {segundos % 60} s"
+    # divmod(a, b) devuelve a la vez el cociente y el resto: divmod(3700, 3600) = (1, 100)
+    horas, resto = divmod(segundos, 3600)
+    return f"{horas} h {resto // 60} min"
+
+
+def formatear_fecha(iso: str) -> str:
+    """ "2026-12-01T10:30:00" -> "01/12/2026 10:30" """
+    try:
+        return datetime.fromisoformat(iso).strftime("%d/%m/%Y %H:%M")
+    except ValueError:
+        return ""
 
 # Claves con las que guardamos las preferencias (ver QSettings más abajo).
 AJUSTE_FORMATO = "descarga/formato"
@@ -92,6 +139,11 @@ AJUSTE_BANDEJA_EXPLICADA = "bandeja/explicada"
 AJUSTE_CATEGORIA = "vista/categoria"
 AJUSTE_PAUSA = "cola/en_pausa"
 AJUSTE_PROGRAMA = "programador/programa"
+AJUSTE_NAVEGADOR = "videos/navegador"
+AJUSTE_SUBTITULOS = "videos/subtitulos"
+AJUSTE_IDIOMAS = "videos/idiomas"
+AJUSTE_INCRUSTAR = "videos/incrustar_subtitulos"
+AJUSTE_CARATULA = "videos/caratula"
 SIMULTANEAS_POR_DEFECTO = 3
 
 # Cada celda de Qt puede guardar datos "invisibles" además del texto, en distintos
@@ -209,6 +261,9 @@ class VentanaPrincipal(QMainWindow):
         self.selector_formato.setCurrentIndex(FORMATOS.index(guardado))
 
         self.boton_descargar = QPushButton("Descargar")
+        self.boton_formatos = QPushButton("Formatos…")
+        self.boton_formatos.setToolTip("Ver los formatos concretos del vídeo y elegir uno")
+        self.hilo_formatos: HiloFormatos | None = None
 
         # Cuántas descargas pueden correr a la vez. QSettings devuelve texto en algunos
         # sistemas, por eso pedimos type=int.
@@ -239,9 +294,18 @@ class VentanaPrincipal(QMainWindow):
         cabecera = self.tabla.horizontalHeader()
         cabecera.setSectionResizeMode(COL_NOMBRE, QHeaderView.Stretch)  # el nombre ocupa lo que sobra
         cabecera.setSectionResizeMode(COL_PROGRESO, QHeaderView.Fixed)  # ancho fijo para la barra
-        self.tabla.setColumnWidth(COL_PROGRESO, 160)
-        for col in (COL_FORMATO, COL_VELOCIDAD, COL_ESTADO):
+        self.tabla.setColumnWidth(COL_PROGRESO, 140)
+        for col in (COL_TAMANO, COL_VELOCIDAD, COL_RESTANTE, COL_ESTADO, COL_FORMATO, COL_ANADIDO):
             cabecera.setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        # Ordenar al pulsar el título de una columna. No usamos setSortingEnabled(True):
+        # reordenaría la tabla CADA vez que cambia una celda (el progreso cambia varias
+        # veces por segundo) y las filas no pararían de saltar. Ordenamos solo al pulsar.
+        cabecera.setSectionsClickable(True)
+        cabecera.setSortIndicatorShown(True)
+        cabecera.setSortIndicator(-1, Qt.AscendingOrder)   # -1 = sin flecha al principio
+        cabecera.sectionClicked.connect(self._ordenar_por)
+        # Doble clic en una fila: abrir el archivo descargado.
+        self.tabla.cellDoubleClicked.connect(lambda *_: self.abrir_archivo())
 
         self._crear_acciones()
 
@@ -250,6 +314,7 @@ class VentanaPrincipal(QMainWindow):
         fila_superior.addWidget(self.campo_url)
         fila_superior.addWidget(self.selector_formato)
         fila_superior.addWidget(self.boton_descargar)
+        fila_superior.addWidget(self.boton_formatos)
 
         # Panel de categorías a la izquierda de la tabla, como en IDM. Un QSplitter deja
         # que el usuario arrastre la separación entre los dos.
@@ -294,6 +359,7 @@ class VentanaPrincipal(QMainWindow):
         self.statusBar().addPermanentWidget(self.etiqueta_version)
         self._mostrar_carpeta()
         self._aplicar_limite()
+        self._aplicar_opciones_video()
 
         self._cargar_historial()
         self._refrescar_categorias()
@@ -320,6 +386,7 @@ class VentanaPrincipal(QMainWindow):
 
         # 3) Conectamos señales -> slots: "cuando pase X, llama a esta función".
         self.boton_descargar.clicked.connect(self.al_pulsar_descargar)
+        self.boton_formatos.clicked.connect(self.ver_formatos)
         self.campo_url.returnPressed.connect(self.al_pulsar_descargar)  # Enter también sirve
         # Guardamos las preferencias en cuanto cambian (no hace falta esperar a salir).
         self.selector_formato.currentIndexChanged.connect(
@@ -380,6 +447,15 @@ class VentanaPrincipal(QMainWindow):
         self.accion_programador.setToolTip("Descargar a una hora y apagar o suspender al terminar")
         self.accion_programador.triggered.connect(self.abrir_programador)
 
+        self.accion_abrir_archivo = QAction(icono(QStyle.SP_FileIcon), "Abrir archivo", self)
+        self.accion_abrir_archivo.setToolTip("Abrir lo descargado (también con doble clic)")
+        self.accion_abrir_archivo.triggered.connect(self.abrir_archivo)
+        self.accion_abrir_contenedora = QAction(icono(QStyle.SP_DirOpenIcon),
+                                                "Abrir carpeta contenedora", self)
+        self.accion_abrir_contenedora.triggered.connect(self.abrir_contenedora)
+        self.accion_copiar_enlace = QAction("Copiar enlace", self)
+        self.accion_copiar_enlace.triggered.connect(self.copiar_enlace)
+
         # Barra de menús, como en IDM: aquí están TODAS las acciones. Una QAction puede
         # estar a la vez en un menú, en la barra de herramientas y en el botón derecho.
         menu = self.menuBar().addMenu("&Archivo")   # "&A": Alt+A abre el menú
@@ -388,7 +464,8 @@ class VentanaPrincipal(QMainWindow):
         menu.addSeparator()
         menu.addAction("Salir", self.salir)
         menu = self.menuBar().addMenu("&Descargas")
-        for accion in (self.accion_reintentar, self.accion_cancelar, self.accion_quitar, None,
+        for accion in (self.accion_abrir_archivo, self.accion_abrir_contenedora,
+                       self.accion_copiar_enlace, None, self.accion_reintentar, self.accion_cancelar, self.accion_quitar, None,
                        self.accion_pausar, self.accion_limitar, self.accion_programador):
             menu.addSeparator() if accion is None else menu.addAction(accion)
         menu = self.menuBar().addMenu("&Herramientas")
@@ -417,7 +494,11 @@ class VentanaPrincipal(QMainWindow):
         # Menú del botón derecho en la tabla: con ActionsContextMenu, Qt construye el
         # menú solo, a partir de las acciones que le añadimos al widget.
         self.tabla.setContextMenuPolicy(Qt.ActionsContextMenu)
-        self.tabla.addActions([self.accion_reintentar, self.accion_cancelar, self.accion_quitar])
+        separador = QAction(self)
+        separador.setSeparator(True)
+        self.tabla.addActions([self.accion_abrir_archivo, self.accion_abrir_contenedora,
+                               self.accion_copiar_enlace, separador, self.accion_reintentar,
+                               self.accion_cancelar, self.accion_quitar])
 
         self._actualizar_acciones()
 
@@ -621,6 +702,8 @@ class VentanaPrincipal(QMainWindow):
         """Añade una fila "En cola" y, si hay hueco, la arranca enseguida."""
         d = Descarga(url=url, nombre=nombre, carpeta=str(carpeta), formato=formato.id,
                      directo=directo, es_video=es_video)
+        if formato.id.startswith("propio"):     # un formato concreto de "Formatos…"
+            d.formato_propio, d.formato_nombre = formato.selector, formato.nombre
         id_descarga = self._agregar(d)
         self.cola[id_descarga] = d
         self._arrancar_siguientes()
@@ -638,7 +721,9 @@ class VentanaPrincipal(QMainWindow):
         self._actualizar_acciones()
 
     def _iniciar(self, id_descarga: int, d: Descarga) -> None:
-        hilo = HiloDescarga(id_descarga, d.url, Path(d.carpeta), buscar_formato(d.formato),
+        formato = (Formato(d.formato, d.formato_nombre, d.formato_propio) if d.formato_propio
+                   else buscar_formato(d.formato))
+        hilo = HiloDescarga(id_descarga, d.url, Path(d.carpeta), formato,
                             self.selector_conexiones.value())
         # Conectamos las señales del hilo con métodos de la ventana. Como el hilo emite
         # desde otro hilo, Qt pone cada aviso "en cola" y lo ejecuta en el hilo principal.
@@ -682,8 +767,13 @@ class VentanaPrincipal(QMainWindow):
         else:
             barra.setRange(0, 100)
             barra.setValue(int(p.porcentaje))
+            self.tabla.item(fila, COL_PROGRESO).setData(ROL_ORDEN, p.porcentaje)
+        if p.total and p.total != d.tamano and p.estado == "descargando":
+            d.tamano = p.total
+            self._poner(fila, COL_TAMANO, formatear_tamano(p.total), p.total)
 
         self.tabla.item(fila, COL_VELOCIDAD).setText(formatear_velocidad(p.velocidad))
+        self.tabla.item(fila, COL_RESTANTE).setText(formatear_tiempo(p.eta))
         self.velocidades[id_descarga] = p.velocidad or 0
 
         if p.estado == "descargando":
@@ -694,10 +784,19 @@ class VentanaPrincipal(QMainWindow):
             texto = "Procesando…"   # p. ej. FFmpeg uniendo vídeo y audio
         self.tabla.item(fila, COL_ESTADO).setText(texto)
 
-    def al_completar(self, id_descarga: int) -> None:
-        if self._fila_de(id_descarga) is None:
+    def al_completar(self, id_descarga: int, ruta: str) -> None:
+        fila = self._fila_de(id_descarga)
+        if fila is None:
             return
-        self.descargas[id_descarga].reintentos = 0
+        d = self.descargas[id_descarga]
+        d.reintentos = 0
+        if ruta:
+            d.ruta = ruta
+            self.tabla.item(fila, COL_NOMBRE).setToolTip(f"{ruta}\n{d.url}")
+            if Path(ruta).is_file():
+                # El tamaño real del archivo final (tras unir vídeo y audio, convertir...).
+                d.tamano = Path(ruta).stat().st_size
+                self._poner(fila, COL_TAMANO, formatear_tamano(d.tamano), d.tamano)
         self._cambiar_estado(id_descarga, "completada")
         self._avisar("completadas", self.descargas[id_descarga].nombre)
 
@@ -765,7 +864,9 @@ class VentanaPrincipal(QMainWindow):
             self.ajustes.value(AJUSTE_LIMITE_KB, 1024, type=int),
             self.gestor_tema.preferencia,
             self.ajustes.value(AJUSTE_BANDEJA, True, type=bool),
-            self.ajustes.value(AJUSTE_AVISAR, True, type=bool))
+            self.ajustes.value(AJUSTE_AVISAR, True, type=bool),
+            OPCIONES_VIDEO.navegador, OPCIONES_VIDEO.subtitulos, OPCIONES_VIDEO.idiomas,
+            OPCIONES_VIDEO.incrustar_subtitulos, OPCIONES_VIDEO.caratula)
         dialogo = DialogoOpciones(actuales, self)
         if dialogo.exec() != DialogoOpciones.Accepted:
             return
@@ -779,6 +880,20 @@ class VentanaPrincipal(QMainWindow):
         self.ajustes.setValue(AJUSTE_BANDEJA, nuevos.bandeja)
         self.ajustes.setValue(AJUSTE_AVISAR, nuevos.avisar)
         self.gestor_tema.elegir(nuevos.tema)
+        self.ajustes.setValue(AJUSTE_NAVEGADOR, nuevos.navegador)
+        self.ajustes.setValue(AJUSTE_SUBTITULOS, nuevos.subtitulos)
+        self.ajustes.setValue(AJUSTE_IDIOMAS, nuevos.idiomas)
+        self.ajustes.setValue(AJUSTE_INCRUSTAR, nuevos.incrustar)
+        self.ajustes.setValue(AJUSTE_CARATULA, nuevos.caratula)
+        self._aplicar_opciones_video()
+
+    def _aplicar_opciones_video(self) -> None:
+        """Copia lo guardado en QSettings a OPCIONES_VIDEO, que lee el motor."""
+        OPCIONES_VIDEO.navegador = self.ajustes.value(AJUSTE_NAVEGADOR, "")
+        OPCIONES_VIDEO.subtitulos = self.ajustes.value(AJUSTE_SUBTITULOS, False, type=bool)
+        OPCIONES_VIDEO.idiomas = self.ajustes.value(AJUSTE_IDIOMAS, "es,en")
+        OPCIONES_VIDEO.incrustar_subtitulos = self.ajustes.value(AJUSTE_INCRUSTAR, True, type=bool)
+        OPCIONES_VIDEO.caratula = self.ajustes.value(AJUSTE_CARATULA, True, type=bool)
 
     def al_conmutar_limite(self, activo: bool) -> None:
         self.ajustes.setValue(AJUSTE_LIMITAR, activo)
@@ -963,7 +1078,8 @@ class VentanaPrincipal(QMainWindow):
         # una petición de red. Les damos 3 s; si siguen, los cortamos. No pasa nada:
         # no han escrito nada que se vaya a usar (ver actualizador.py).
         self.capturador.detener_todo()
-        for hilo in [self.hilo_actualizacion, *self.hilos_analisis, *self.capturador.hilos]:
+        otros = [self.hilo_formatos] if self.hilo_formatos is not None else []
+        for hilo in [self.hilo_actualizacion, *self.hilos_analisis, *self.capturador.hilos, *otros]:
             _esperar_o_cortar(hilo)
         if self.bandeja is not None:
             self.bandeja.hide()
@@ -1124,24 +1240,34 @@ class VentanaPrincipal(QMainWindow):
         fila = self.tabla.rowCount()
         self.tabla.insertRow(fila)
 
-        item_nombre = QTableWidgetItem(d.nombre)
+        item_nombre = ItemOrdenable(d.nombre)
         item_nombre.setData(ROL_ID, id_descarga)  # el id viaja "escondido" en la celda
-        item_nombre.setToolTip(d.url)             # al pasar el ratón se ve el enlace
+        # Al pasar el ratón se ve el enlace (y dónde está el archivo, si ya se bajó).
+        item_nombre.setToolTip(f"{d.ruta}\n{d.url}" if d.ruta else d.url)
         self.tabla.setItem(fila, COL_NOMBRE, item_nombre)
         self.celdas[id_descarga] = item_nombre
 
-        texto_formato = TEXTO_ARCHIVO if d.directo else buscar_formato(d.formato).nombre
-        self.tabla.setItem(fila, COL_FORMATO, QTableWidgetItem(texto_formato))
+        if d.directo:
+            texto_formato = TEXTO_ARCHIVO
+        elif d.formato_propio:
+            texto_formato = d.formato_nombre
+        else:
+            texto_formato = buscar_formato(d.formato).nombre
+        self._poner(fila, COL_FORMATO, texto_formato)
+        self._poner(fila, COL_TAMANO, formatear_tamano(d.tamano), d.tamano or -1)
+        self._poner(fila, COL_ANADIDO, formatear_fecha(d.anadido), d.anadido)
 
         barra = QProgressBar()        # un widget de verdad dentro de una celda
         barra.setRange(0, 100)
         barra.setValue(100 if d.estado == "completada" else 0)
+        # Debajo de la barra, una celda normal con el porcentaje: sirve para ordenar.
+        self._poner(fila, COL_PROGRESO, "", barra.value())
         self.tabla.setCellWidget(fila, COL_PROGRESO, barra)
 
-        self.tabla.setItem(fila, COL_VELOCIDAD, QTableWidgetItem("—"))
-        item_estado = QTableWidgetItem(ESTADOS[d.estado])
-        item_estado.setToolTip(d.mensaje)
-        self.tabla.setItem(fila, COL_ESTADO, item_estado)
+        self._poner(fila, COL_VELOCIDAD, "—")
+        self._poner(fila, COL_RESTANTE, "—")
+        self._poner(fila, COL_ESTADO, ESTADOS[d.estado])
+        self.tabla.item(fila, COL_ESTADO).setToolTip(d.mensaje)
 
         self.tabla.setRowHidden(fila, not categorias.pertenece(d, self.categoria_actual))
         self.temporizador_guardado.start()  # (re)inicia la cuenta de 1 s
@@ -1158,11 +1284,13 @@ class VentanaPrincipal(QMainWindow):
             item.setText(ESTADOS[estado])
             item.setToolTip(d.mensaje)    # el detalle del error al pasar el ratón
             self.tabla.item(fila, COL_VELOCIDAD).setText("—")
+            self.tabla.item(fila, COL_RESTANTE).setText("—")
             barra: QProgressBar = self.tabla.cellWidget(fila, COL_PROGRESO)
             if barra.maximum() == 0:      # si estaba en modo "ocupada", la paramos
                 barra.setRange(0, 100)
             if estado == "completada":
                 barra.setValue(100)
+                self.tabla.item(fila, COL_PROGRESO).setData(ROL_ORDEN, 100)
         if estado != "activa":
             self.velocidades.pop(id_descarga, None)
         self.temporizador_guardado.start()
@@ -1197,6 +1325,108 @@ class VentanaPrincipal(QMainWindow):
         filas = self.tabla.selectionModel().selectedRows()  # una entrada por fila
         return [self.tabla.item(i.row(), COL_NOMBRE).data(ROL_ID) for i in filas]
 
+    def _poner(self, fila: int, columna: int, texto: str, orden=None) -> None:
+        """Pone texto (y, si se da, el dato para ordenar) en una celda, creándola si hace
+        falta."""
+        item = self.tabla.item(fila, columna)
+        if item is None:
+            item = ItemOrdenable()
+            self.tabla.setItem(fila, columna, item)
+        item.setText(texto)
+        if orden is not None:
+            item.setData(ROL_ORDEN, orden)
+        if columna in (COL_TAMANO, COL_RESTANTE):
+            item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+    def _ordenar_por(self, columna: int) -> None:
+        cabecera = self.tabla.horizontalHeader()
+        # Pulsar otra vez la misma columna invierte el orden.
+        if cabecera.sortIndicatorSection() == columna and cabecera.sortIndicatorOrder() == Qt.AscendingOrder:
+            orden = Qt.DescendingOrder
+        else:
+            orden = Qt.AscendingOrder
+        cabecera.setSortIndicator(columna, orden)
+        self.tabla.sortItems(columna, orden)
+        # Ocultar una fila va por su NÚMERO, que cambia al ordenar: volvemos a aplicar
+        # el filtro de la categoría a las filas en su nuevo sitio.
+        self._refrescar_categorias()
+
+    def _seleccionada(self) -> Descarga | None:
+        ids = self._ids_seleccionados()
+        return self.descargas[ids[0]] if len(ids) == 1 else None
+
+    def abrir_archivo(self) -> None:
+        d = self._seleccionada()
+        if d is None or d.estado != "completada":
+            return
+        if not d.ruta or not Path(d.ruta).exists():
+            self.statusBar().showMessage("No se encuentra el archivo: se movió, se borró o se "
+                                         "descargó con una versión anterior", 6000)
+            return
+        # El programa que Windows tenga asociado a ese tipo de archivo.
+        QDesktopServices.openUrl(QUrl.fromLocalFile(d.ruta))
+
+    def abrir_contenedora(self) -> None:
+        d = self._seleccionada()
+        if d is None:
+            return
+        if d.ruta and Path(d.ruta).exists() and sys.platform == "win32":
+            # El Explorador de Windows con el archivo ya seleccionado.
+            subprocess.Popen(["explorer", f"/select,{Path(d.ruta)}"])
+        else:
+            carpeta = Path(d.ruta).parent if d.ruta else Path(d.carpeta)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(carpeta)))
+
+    def copiar_enlace(self) -> None:
+        urls = [self.descargas[i].url for i in self._ids_seleccionados()]
+        if urls:
+            # Lo apuntamos como "propio" para que el capturador no lo vuelva a capturar.
+            self.capturador.texto_propio = "\n".join(urls)
+            QApplication.clipboard().setText(self.capturador.texto_propio)
+            self.statusBar().showMessage(f"{len(urls)} enlace(s) copiado(s)", 3000)
+
+    def ver_formatos(self) -> None:
+        url = self.campo_url.text().strip()
+        if not url:
+            self.statusBar().showMessage("Pega primero el enlace de un vídeo", 3000)
+            return
+        if self.hilo_formatos is not None:
+            return   # ya hay una consulta en marcha
+        self.boton_formatos.setEnabled(False)
+        self.statusBar().showMessage("Consultando los formatos del vídeo…")
+        carpeta = self.carpeta
+        self.hilo_formatos = HiloFormatos(url)
+        self.hilo_formatos.listo.connect(
+            lambda titulo, formatos: self._al_listar_formatos(url, carpeta, titulo, formatos))
+        self.hilo_formatos.fallido.connect(self._al_fallar_formatos)
+        self.hilo_formatos.finished.connect(self._al_terminar_formatos)
+        self.hilo_formatos.start()
+
+    def _al_listar_formatos(self, url: str, carpeta: Path, titulo: str, formatos: list) -> None:
+        self.statusBar().clearMessage()
+        if self.cerrando:
+            return
+        if not formatos:
+            QMessageBox.information(self, "Formatos", "No se encontró ningún formato descargable.")
+            return
+        dialogo = DialogoFormatos(titulo, formatos, self)
+        if dialogo.exec() != DialogoFormatos.Accepted or dialogo.elegido() is None:
+            return
+        formato = formato_elegido(dialogo.elegido())
+        if self.campo_url.text().strip() == url:
+            self.campo_url.clear()
+        self._encolar(titulo, url, carpeta, formato, es_video=True)
+
+    def _al_fallar_formatos(self, mensaje: str) -> None:
+        self.statusBar().clearMessage()
+        if not self.cerrando:
+            QMessageBox.warning(self, "No se pudieron leer los formatos", mensaje)
+
+    def _al_terminar_formatos(self) -> None:
+        self.hilo_formatos.deleteLater()
+        self.hilo_formatos = None
+        self.boton_formatos.setEnabled(True)
+
     def _poner_estado(self, id_descarga: int, texto: str) -> None:
         """Texto temporal ("Cancelando…") que no cambia el estado guardado."""
         fila = self._fila_de(id_descarga)
@@ -1217,6 +1447,10 @@ class VentanaPrincipal(QMainWindow):
         reintentables = [i for i in ids
                          if self.descargas[i].estado in REINTENTABLES and i not in self.hilos]
         self.accion_reintentar.setEnabled(bool(reintentables))
+        una = self.descargas[ids[0]] if len(ids) == 1 else None
+        self.accion_abrir_archivo.setEnabled(una is not None and una.estado == "completada")
+        self.accion_abrir_contenedora.setEnabled(una is not None)
+        self.accion_copiar_enlace.setEnabled(bool(ids))
         self.accion_cancelar.setEnabled(bool(cancelables))
         self.accion_quitar.setEnabled(bool(ids))
 

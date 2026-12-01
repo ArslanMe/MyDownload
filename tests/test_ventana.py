@@ -8,6 +8,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # antes de importar Qt
 
 import time
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QItemSelectionModel, QSettings
@@ -284,3 +285,75 @@ def test_cancelar_la_cuenta_atras_no_hace_nada(ventana, servidor, monkeypatch):
         QApplication.processEvents()
         time.sleep(0.05)
     assert ejecutadas == []
+
+
+# --------------------------------------------------------------------------------------
+# Columnas, ordenar, abrir archivo, copiar enlace y Formatos…
+# --------------------------------------------------------------------------------------
+
+from PySide6.QtCore import Qt                          # noqa: E402
+from PySide6.QtGui import QDesktopServices             # noqa: E402
+
+from descargador.motor import descarga as motor_descarga   # noqa: E402
+from descargador.motor.descarga import FormatoDisponible   # noqa: E402
+from descargador.ui import formatos as ui_formatos     # noqa: E402
+
+
+def test_ordenar_por_tamano_mueve_tambien_las_barras(ventana):
+    for nombre, tamano, estado in [("mediano.zip", 5 * MB, "error"),
+                                   ("grande.zip", 50 * MB, "completada"),
+                                   ("pequeno.zip", MB, "detenida")]:
+        ventana._agregar(Descarga(url=f"https://web.com/{nombre}", nombre=nombre, carpeta=".",
+                                  formato="720p", estado=estado, directo=True, tamano=tamano))
+    def filas():
+        return [(ventana.tabla.item(f, vp.COL_NOMBRE).text(),
+                 ventana.tabla.cellWidget(f, vp.COL_PROGRESO).value())
+                for f in range(ventana.tabla.rowCount())]
+    ventana._ordenar_por(vp.COL_TAMANO)
+    assert filas() == [("pequeno.zip", 0), ("mediano.zip", 0), ("grande.zip", 100)]
+    ventana._ordenar_por(vp.COL_TAMANO)            # segundo clic: al revés
+    assert [n for n, _ in filas()] == ["grande.zip", "mediano.zip", "pequeno.zip"]
+    # Tras ordenar, cada id sigue encontrando SU fila.
+    id_grande = next(i for i, d in ventana.descargas.items() if d.nombre == "grande.zip")
+    assert ventana.tabla.item(ventana._fila_de(id_grande), vp.COL_NOMBRE).text() == "grande.zip"
+
+
+def test_abrir_archivo_y_copiar_enlace(ventana, servidor, monkeypatch):
+    abiertos = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: abiertos.append(url.toLocalFile()))
+    url = f"{servidor.base}/archivo/{MB}?abrir=1"
+    id_ = descargar(ventana, url)
+    esperar(lambda: ventana.descargas[id_].estado == "completada")
+    d = ventana.descargas[id_]
+    assert d.ruta and d.ruta.endswith(".bin") and d.tamano == MB
+    assert ventana.tabla.item(ventana._fila_de(id_), vp.COL_TAMANO).text() == "1.0 MB"
+
+    ventana.tabla.clearSelection()
+    ventana.tabla.selectRow(ventana._fila_de(id_))
+    assert ventana.accion_abrir_archivo.isEnabled()
+    ventana.tabla.cellDoubleClicked.emit(ventana._fila_de(id_), 0)   # doble clic
+    # Comparamos como rutas, no como texto: Qt devuelve "C:/Users/..." y Windows guarda
+    # "C:\\Users\\...". Path entiende las dos formas y las considera iguales.
+    assert [Path(a) for a in abiertos] == [Path(d.ruta)]
+    ventana.accion_copiar_enlace.trigger()
+    assert QApplication.clipboard().text() == url
+
+
+def test_elegir_un_formato_concreto(ventana, monkeypatch):
+    formatos = [FormatoDisponible("137", "Solo vídeo", 1080, 30, "avc1", "mp4", 50 * MB, 4000),
+                FormatoDisponible("140", "Solo audio", 0, None, "mp4a", "m4a", 3 * MB, 129)]
+    monkeypatch.setattr(ui_formatos, "listar_formatos", lambda url: ("Mi vídeo", formatos))
+    # "Elegimos" la segunda fila (el audio) y aceptamos el diálogo.
+    def exec_simulado(dialogo):
+        dialogo.tabla.selectRow(1)
+        return ui_formatos.DialogoFormatos.Accepted
+    monkeypatch.setattr(ui_formatos.DialogoFormatos, "exec", exec_simulado)
+    ventana.accion_pausar.setChecked(True)          # que no intente descargar de verdad
+    ventana.campo_url.setText("https://www.youtube.com/watch?v=abc")
+    ventana.ver_formatos()
+    esperar(lambda: ventana.descargas)
+    d = next(iter(ventana.descargas.values()))
+    assert (d.nombre, d.formato, d.formato_propio) == ("Mi vídeo", "propio_audio", "140")
+    assert ventana.tabla.item(0, vp.COL_FORMATO).text() == "Audio mp4a (m4a)"
+    assert ventana.campo_url.text() == ""
+    esperar(lambda: ventana.hilo_formatos is None)

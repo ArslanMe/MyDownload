@@ -35,7 +35,7 @@ _DE_TIPO = {"Vídeo": "Vídeo", "Audio": "Música", "Documento": "Documentos",
 def categoria_de(d: Descarga) -> str:
     """La categoría de tipo de una descarga."""
     if not d.directo and _es_de_yt_dlp(d):
-        return "Música" if d.formato == "mp3" else "Vídeo"
+        return "Música" if d.formato in ("mp3", "propio_audio") else "Vídeo"
     # Archivo normal: por la extensión del nombre (o del enlace, si aún no hay nombre).
     for texto in (d.nombre, unquote(urlparse(d.url).path)):
         extension = PurePosixPath(texto).suffix.lower().lstrip(".")
