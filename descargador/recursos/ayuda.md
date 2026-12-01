@@ -13,6 +13,23 @@ La descarga aparece en la lista con su progreso. Cuando termina, **haz doble cli
 
 Por defecto todo se guarda en `Descargas\Descargador`. Para cambiarlo: **Archivo → Cambiar carpeta…**.
 
+## Instalador o portable
+
+El Descargador se publica de dos formas; elige la que prefieras (las dos son el mismo programa):
+
+- **Instalador** (`Descargador-instalador.exe`): lo instala, sin pedir permisos de administrador, en `%LOCALAPPDATA%\Programs\Descargador`. Crea un acceso en el **menú Inicio** y, si quieres, en el **escritorio**. Se desinstala como cualquier programa, desde **Configuración → Aplicaciones → Aplicaciones instaladas**. Si lo prefieres para todos los usuarios del PC, el asistente te deja elegirlo; entonces sí pide permisos.
+- **Portable** (`Descargador-windows.zip`): descomprímelo donde quieras (incluso en un pendrive) y abre `Descargador.exe`. No crea accesos ni aparece en Aplicaciones instaladas. Para quitarlo, borra la carpeta.
+
+Cada uno **se actualiza a su manera**: el instalado ejecuta el instalador nuevo en silencio; el portable copia los archivos nuevos encima. Tus preferencias y tu lista de descargas no se pierden en ningún caso, porque se guardan aparte (ver *Dónde guarda sus datos*). Al desinstalar tampoco se borran, por si vuelves a instalarlo.
+
+### Iniciar con Windows
+
+Con **Opciones → Apariencia → Iniciar con Windows** (o la casilla del instalador), el Descargador se abre solo al entrar en Windows, **escondido en la bandeja**: listo para el programador y para las descargas pendientes, sin ventanas que molesten. Funciona igual en el instalado y en el portable. Si mueves la carpeta del portable, se corrige solo la próxima vez que lo abras.
+
+### Una sola copia abierta
+
+Si el Descargador ya está abierto (por ejemplo, escondido en la bandeja) y lo vuelves a abrir desde el menú Inicio, no se abre otra copia: aparece la ventana de la que ya estaba. Dos copias a la vez se pisarían la lista de descargas.
+
 ## Descargar vídeos
 
 Pega el enlace de un vídeo de YouTube, Vimeo, TikTok, X, Instagram, Twitch… y el programa lo baja con **yt-dlp**.
@@ -161,7 +178,7 @@ En **Opciones → Apariencia → Tema**:
 ## Actualizaciones
 
 - **yt-dlp** (el motor de los vídeos) se actualiza solo: al abrir, el programa busca una versión nueva y la usa a partir del siguiente arranque. Mantenerlo al día es importante, porque las webs de vídeo cambian a menudo.
-- **El propio programa**: si hay una versión nueva, aparece **"⬆ Versión X disponible"** abajo en la barra de estado. Al pulsarlo ves las novedades y el botón **Actualizar ahora**: el programa descarga la versión nueva, comprueba que llega bien, se cierra, se actualiza y se vuelve a abrir.
+- **El propio programa**: si hay una versión nueva, aparece **"⬆ Versión X disponible"** abajo en la barra de estado. Al pulsarlo ves las novedades y el botón **Actualizar ahora**: el programa descarga la versión nueva (el instalador si lo instalaste, el `.zip` si es portable), comprueba que llega bien, se cierra, se actualiza y se vuelve a abrir.
 - **Ayuda → Buscar actualizaciones ahora…** lo comprueba en el momento.
 - **Ayuda → Buscar actualizaciones al iniciar** activa o desactiva la comprobación automática al abrir.
 
@@ -199,5 +216,6 @@ En **Opciones → Apariencia → Tema**:
 | Lista de descargas | `%LOCALAPPDATA%\Descargador\descargas.json` |
 | Versiones nuevas de yt-dlp | `%LOCALAPPDATA%\Descargador\yt-dlp\` |
 | Registro de avisos y errores | `%LOCALAPPDATA%\Descargador\registro.txt` |
+| El programa instalado | `%LOCALAPPDATA%\Programs\Descargador` (o `Archivos de programa\Descargador` si se instaló para todos) |
 
 Para abrir `%LOCALAPPDATA%`, pégalo en la barra de direcciones del Explorador de archivos.

@@ -152,3 +152,56 @@ def test_script_de_reemplazo_en_windows(api, tmp_path):
     assert (destino / "_internal" / "datos.txt").read_text() == "nuevo"
     assert (destino / "mis_notas.txt").read_text() == "del usuario"   # no se borra lo ajeno
     assert proceso.poll() is not None                                  # esperó a que acabara
+
+
+# --------------------------------------------------------------------------------------
+# Instalado o portable: cada uno baja lo suyo
+# --------------------------------------------------------------------------------------
+
+def publicar_con_instalador(api, instalador=b"MZ instalador"):
+    api.publicar("v0.3.0")
+    api.release["assets"].append({"name": ap.NOMBRE_INSTALADOR, "size": len(instalador),
+                                  "browser_download_url": f"{api.base}/zip",
+                                  "digest": "sha256:" + hashlib.sha256(instalador).hexdigest()})
+
+
+def test_instalado_baja_el_instalador_y_portable_el_zip(api):
+    publicar_con_instalador(api)
+    instalado = ap.buscar_version_nueva("0.2.0", url=f"{api.base}/releases/latest", instalado=True)
+    assert instalado.es_instalador and instalado.nombre == ap.NOMBRE_INSTALADOR
+    portable = buscar(api)
+    assert not portable.es_instalador and portable.nombre == ap.NOMBRE_ZIP
+    # Una Release antigua, solo con .zip: el instalado también puede usarlo.
+    api.publicar("v0.3.0")
+    antigua = ap.buscar_version_nueva("0.2.0", url=f"{api.base}/releases/latest", instalado=True)
+    assert antigua.nombre == ap.NOMBRE_ZIP
+
+
+def test_descargar_el_instalador(api):
+    publicar_con_instalador(api)
+    nueva = ap.buscar_version_nueva("0.2.0", url=f"{api.base}/releases/latest", instalado=True)
+    api.zip = b"MZ instalador"          # la API falsa sirve en /zip lo que pongamos aquí
+    ruta = ap.descargar(nueva)
+    assert ruta.name == ap.NOMBRE_INSTALADOR and ruta.read_bytes() == b"MZ instalador"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="el script usa PowerShell")
+def test_script_del_instalador_en_windows(api, tmp_path):
+    """El script de verdad, con un "instalador" falso (un .bat) que apunta lo que recibe."""
+    recibido = tmp_path / "recibido.txt"
+    instalador = tmp_path / "falso.bat"
+    instalador.write_text(f'@echo %* > "{recibido}"\n@exit /b 0\n')
+    proceso = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(2)"])
+    registro = ap.lanzar_instalador(instalador, exe=None, proceso=proceso.pid)
+    limite = time.monotonic() + 90
+    while time.monotonic() < limite and not (registro.exists() and "Actualizado" in
+                                             registro.read_text(encoding="utf-8", errors="replace")):
+        time.sleep(1)
+    salida = registro.with_name("instalar.salida.txt")
+    texto = "\n".join(f"--- {r.name}:\n" + r.read_text(encoding="utf-8", errors="replace")
+                      for r in (registro, salida) if r.exists())
+    assert recibido.exists(), texto
+    argumentos = recibido.read_text()
+    assert "/VERYSILENT" in argumentos and "/ACTUALIZAR" in argumentos
+    assert proceso.poll() is not None                   # esperó a que el programa se cerrara
+    assert not instalador.exists()                      # y borró el instalador usado

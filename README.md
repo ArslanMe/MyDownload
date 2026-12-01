@@ -44,13 +44,20 @@ Pega un enlace y el programa decide cómo bajarlo:
 - **Nombres correctos**: usa el nombre que propone el servidor (`descargar.php?id=7` → `Guía año 2026.pdf`) y nunca sobrescribe un archivo: si ya existe, añade ` (1)`.
 - **yt-dlp se actualiza solo**: al abrir, busca una versión nueva en PyPI y la usa a partir del siguiente arranque.
 
-## Descargar el programa (sin instalar nada)
+## Descargar el programa
 
-1. Entra en la pestaña **Releases** del repositorio y descarga `Descargador-windows.zip`.
-2. Descomprímelo donde quieras (por ejemplo en `C:\Programas\Descargador`).
-3. Abre `Descargador.exe`.
+En la pestaña **Releases** del repositorio hay dos formas de conseguirlo (es el mismo programa):
 
-El `.zip` ya incluye Python, FFmpeg y Deno: no hace falta instalar nada más.
+| | **Instalador** — `Descargador-instalador.exe` | **Portable** — `Descargador-windows.zip` |
+|---|---|---|
+| Cómo | Ábrelo y sigue el asistente | Descomprímelo donde quieras y abre `Descargador.exe` |
+| Dónde | `%LOCALAPPDATA%\Programs\Descargador` (sin permisos de administrador; o para todos los usuarios, si lo eliges) | Donde lo descomprimas (también un pendrive) |
+| Accesos | Menú Inicio, y escritorio si quieres | Ninguno |
+| Iniciar con Windows | Casilla en el asistente (o en Opciones) | En Opciones |
+| Actualizar | Automático: ejecuta el instalador nuevo en silencio | Automático: copia los archivos nuevos encima |
+| Quitarlo | Configuración → Aplicaciones | Borrar la carpeta |
+
+Los dos incluyen Python, FFmpeg y Deno: no hace falta instalar nada más.
 
 > La primera vez, Windows SmartScreen puede avisar de que el programa "no es reconocido",
 > porque no está firmado digitalmente. Pulsa **Más información → Ejecutar de todas formas**.
@@ -95,15 +102,17 @@ Las pruebas (`tests/`) descargan de verdad desde un servidor local que provoca f
 .\empaquetar\construir.ps1
 ```
 
-El script descarga FFmpeg y Deno (solo la primera vez), construye `dist\Descargador\Descargador.exe` con PyInstaller, lo **prueba** (`Descargador.exe --autoprueba`, que comprueba yt-dlp, FFmpeg, Deno y hace una descarga real) y crea `dist\Descargador-windows.zip`.
+El script descarga FFmpeg y Deno (solo la primera vez), construye `dist\Descargador\Descargador.exe` con PyInstaller, lo **prueba** (`Descargador.exe --autoprueba`, que comprueba yt-dlp, FFmpeg, Deno y hace una descarga real), crea el portable `dist\Descargador-windows.zip` y el instalador `dist\Descargador-instalador.exe`.
 
-También se construye solo en GitHub (**Actions → Construir .exe**) en cada pull request.
+El instalador se hace con [Inno Setup 6](https://jrsoftware.org/isinfo.php) (receta: `empaquetar\instalador.iss`). Si no lo tienes, instálalo una vez con `winget install JRSoftware.InnoSetup`; sin él se crean el `.exe` y el `.zip` igualmente.
+
+También se construye solo en GitHub (**Actions → Construir .exe**) en cada pull request. Allí, además, `empaquetar\probar_instalador.ps1` instala el programa en silencio, lo prueba, lo actualiza encima y lo desinstala, comprobando que no queda nada.
 
 ### Publicar una versión
 
 Antes, sube el número de versión en `descargador/__init__.py` (`__version__ = "0.3.0"`) y usa **el mismo** en la etiqueta (`v0.3.0`). Si no coinciden, GitHub Actions se niega a publicar: el programa se creería de otra versión.
 
-**Desde la página de GitHub:** *Releases → Draft a new release*, escribe la etiqueta (por ejemplo `v0.1.0`) y elige *Create new tag on publish*, con `main` como destino, y pulsa *Publish release*. GitHub Actions construye el `.exe`, lo prueba y adjunta `Descargador-windows.zip` a esa Release en unos minutos.
+**Desde la página de GitHub:** *Releases → Draft a new release*, escribe la etiqueta (por ejemplo `v0.1.0`) y elige *Create new tag on publish*, con `main` como destino, y pulsa *Publish release*. GitHub Actions construye el `.exe`, lo prueba y adjunta `Descargador-instalador.exe` y `Descargador-windows.zip` a esa Release en unos minutos.
 
 **Desde la terminal:** lo mismo, subiendo la etiqueta:
 
@@ -119,7 +128,8 @@ git push origin v1.0.0
 ```
 main.py                        Punto de entrada: activa el yt-dlp más nuevo y abre la ventana
 tests/                         Pruebas automáticas (pytest) y servidor de pruebas con fallos
-empaquetar/                    Construcción del .exe (construir.ps1, descargador.spec, icono)
+empaquetar/                    Construcción del .exe, el .zip y el instalador (construir.ps1,
+                               descargador.spec, instalador.iss, probar_instalador.ps1, icono)
 descargador/
 ├── config.py                  Carpetas por defecto (descargas y datos del programa)
 ├── entorno.py                 Al arrancar el .exe: FFmpeg/Deno en el PATH y registro de errores
@@ -128,6 +138,7 @@ descargador/
 ├── categorias.py              Categorías de la lista (Vídeo, Programas, Terminadas…)
 ├── programador.py             Qué está programado y cuándo toca empezar o parar
 ├── actualizacion_programa.py  Buscar, descargar e instalar versiones nuevas del programa
+├── instalacion.py             ¿Instalado o portable? e "Iniciar con Windows" (registro)
 ├── sistema.py                 Apagar, suspender o hibernar Windows
 ├── motor/                     Lógica de descarga, SIN interfaz (se puede usar desde un script)
 │   ├── descarga.py            Decide el motor (yt-dlp o HTTP) y define las calidades
@@ -150,6 +161,7 @@ descargador/
     ├── formatos.py            Diálogo "Formatos…" de un vídeo
     ├── progreso.py            Ventana de progreso con los trozos de cada conexión
     ├── huella.py              Diálogo "Comprobar suma…"
+    ├── instancia.py           Una sola copia abierta (canal local + mutex para el instalador)
     ├── ayuda.py               Ventana de ayuda (lee recursos/ayuda.md)
     ├── acerca.py              "Acerca del Descargador": versión, autor y licencias
     ├── actualizacion.py       Aviso de versión nueva y su descarga

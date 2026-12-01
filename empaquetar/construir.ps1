@@ -1,5 +1,6 @@
 <#
-Construye Descargador.exe (con FFmpeg y Deno incluidos) y lo comprime en un .zip.
+Construye Descargador.exe (con FFmpeg y Deno incluidos), lo comprime en un .zip (la
+versión portable) y crea el instalador.
 
 Uso, desde la carpeta del proyecto y con el entorno virtual activado:
 
@@ -7,7 +8,13 @@ Uso, desde la carpeta del proyecto y con el entorno virtual activado:
 
 Resultado:
     dist\Descargador\Descargador.exe      el programa (ábrelo con doble clic)
-    dist\Descargador-windows.zip          lo mismo, comprimido para repartirlo
+    dist\Descargador-windows.zip          versión PORTABLE: lo mismo, comprimido
+    dist\Descargador-instalador.exe       el INSTALADOR (hecho con Inno Setup)
+
+El instalador necesita Inno Setup 6. Si no lo tienes, instálalo una vez con:
+    winget install JRSoftware.InnoSetup
+Sin él se construyen el .exe y el .zip igualmente, y solo se avisa (salvo con
+-ExigirInstalador, que lo usa GitHub para no publicar una versión sin instalador).
 
 La primera vez descarga FFmpeg y Deno (unos 150 MB); se guardan en
 empaquetar\dependencias\descargas y no se vuelven a bajar.
@@ -15,7 +22,9 @@ Para forzar versiones nuevas de FFmpeg/Deno, borra esa carpeta.
 #>
 param(
     # Enlace que la autoprueba descarga de verdad para comprobar el .exe.
-    [string]$UrlPrueba = "https://www.7-zip.org/a/7z2301-x64.exe"
+    [string]$UrlPrueba = "https://www.7-zip.org/a/7z2301-x64.exe",
+    # Fallar si no se encuentra Inno Setup (en vez de solo avisar).
+    [switch]$ExigirInstalador
 )
 
 # Si cualquier comando falla, el script se detiene (en vez de seguir y dar un .exe roto).
@@ -56,10 +65,10 @@ function Preparar-Programa([string]$nombre, [string]$url, [string[]]$ejecutables
     }
 }
 
-Write-Host "`n== 1/5 Dependencias de Python ==" -ForegroundColor Cyan
+Write-Host "`n== 1/6 Dependencias de Python ==" -ForegroundColor Cyan
 Ejecutar python @("-m", "pip", "install", "--upgrade", "pyinstaller", "-r", "requirements.txt")
 
-Write-Host "`n== 2/5 FFmpeg y Deno ==" -ForegroundColor Cyan
+Write-Host "`n== 2/6 FFmpeg y Deno ==" -ForegroundColor Cyan
 # FFmpeg: la compilación que publica el propio proyecto yt-dlp (con arreglos para yt-dlp).
 Preparar-Programa "ffmpeg" `
     "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" `
@@ -68,7 +77,7 @@ Preparar-Programa "deno" `
     "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" `
     @("deno.exe")
 
-Write-Host "`n== 3/5 Ruedas (.whl) de yt-dlp ==" -ForegroundColor Cyan
+Write-Host "`n== 3/6 Ruedas (.whl) de yt-dlp ==" -ForegroundColor Cyan
 # Exactamente las versiones instaladas en este entorno, para que coincidan con lo que
 # PyInstaller ha analizado. El actualizador las sustituirá por otras más nuevas.
 Remove-Item (Join-Path $ruedas "*") -Force -ErrorAction SilentlyContinue
@@ -77,10 +86,10 @@ $ve = python -c "import importlib.metadata as m; print(m.version('yt-dlp-ejs'))"
 Ejecutar python @("-m", "pip", "download", "--no-deps", "--only-binary=:all:",
                   "-d", $ruedas, "yt-dlp==$v", "yt-dlp-ejs==$ve")
 
-Write-Host "`n== 4/5 PyInstaller ==" -ForegroundColor Cyan
+Write-Host "`n== 4/6 PyInstaller ==" -ForegroundColor Cyan
 Ejecutar python @("-m", "PyInstaller", "--noconfirm", "--clean", "empaquetar\descargador.spec")
 
-Write-Host "`n== 5/5 Autoprueba y .zip ==" -ForegroundColor Cyan
+Write-Host "`n== 5/6 Autoprueba y .zip ==" -ForegroundColor Cyan
 $exe = Join-Path $raiz "dist\Descargador\Descargador.exe"
 $informe = Join-Path $raiz "dist\autoprueba.txt"
 # Start-Process -Wait espera a que termine; un .exe de ventana no escribe en la consola,
@@ -93,6 +102,31 @@ if ($proceso.ExitCode -ne 0) { throw "La autoprueba del .exe ha fallado (ver arr
 $zip = Join-Path $raiz "dist\Descargador-windows.zip"
 Compress-Archive -Path (Join-Path $raiz "dist\Descargador") -DestinationPath $zip -Force
 
+Write-Host "`n== 6/6 Instalador (Inno Setup) ==" -ForegroundColor Cyan
+# ISCC.exe es el compilador de Inno Setup "de consola". Lo buscamos en el PATH y donde lo
+# dejan sus instaladores (para todos los usuarios o, con winget, solo para el tuyo).
+$iscc = @(
+    (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source,
+    (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+    (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"),
+    (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+$instalador = Join-Path $raiz "dist\Descargador-instalador.exe"
+Remove-Item $instalador -ErrorAction SilentlyContinue   # que no quede uno de antes
+if ($iscc) {
+    # La versión del instalador es la del programa (descargador/__init__.py).
+    $version = python -c "import descargador; print(descargador.__version__)"
+    Ejecutar $iscc @("/Q", "/DVersion=$version", (Join-Path $PSScriptRoot "instalador.iss"))
+} elseif ($ExigirInstalador) {
+    throw "No se encontró Inno Setup 6 (ISCC.exe)"
+} else {
+    Write-Warning "No se encontró Inno Setup 6: no se crea el instalador. Instálalo con «winget install JRSoftware.InnoSetup»."
+}
+
 $tamano = "{0:N0} MB" -f ((Get-Item $zip).Length / 1MB)
 Write-Host "`nListo: $exe" -ForegroundColor Green
-Write-Host "Zip para repartir: $zip ($tamano)" -ForegroundColor Green
+Write-Host "Portable: $zip ($tamano)" -ForegroundColor Green
+if (Test-Path $instalador) {
+    $tamano = "{0:N0} MB" -f ((Get-Item $instalador).Length / 1MB)
+    Write-Host "Instalador: $instalador ($tamano)" -ForegroundColor Green
+}

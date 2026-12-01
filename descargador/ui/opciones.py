@@ -41,6 +41,9 @@ class ValoresOpciones:
     incrustar: bool = True   # subtítulos dentro del MP4 (si no, .srt al lado)
     caratula: bool = True    # miniatura y datos dentro del archivo
     buscar_versiones: bool = True   # al abrir, mirar si hay una versión nueva del programa
+    # Abrir el programa (en la bandeja) al entrar en Windows. None = no disponible (con
+    # "python main.py" no se puede: solo con Descargador.exe).
+    iniciar_con_windows: bool | None = None
 
 
 class DialogoOpciones(QDialog):
@@ -104,6 +107,11 @@ class DialogoOpciones(QDialog):
 
         self.buscar_versiones = QCheckBox("Al abrir, comprobar si hay una versión nueva del programa")
         self.buscar_versiones.setChecked(valores.buscar_versiones)
+        self.iniciar_con_windows = QCheckBox("Iniciar con Windows (escondido en la bandeja)")
+        self.iniciar_con_windows.setChecked(bool(valores.iniciar_con_windows))
+        if valores.iniciar_con_windows is None:
+            self.iniciar_con_windows.setEnabled(False)
+            self.iniciar_con_windows.setToolTip("Solo con Descargador.exe (no desde el código fuente)")
 
         grupo_aspecto = QGroupBox("Apariencia y bandeja")
         formulario = QFormLayout(grupo_aspecto)
@@ -111,6 +119,7 @@ class DialogoOpciones(QDialog):
         formulario.addRow(self.bandeja)
         formulario.addRow(self.avisar)
         formulario.addRow(self.buscar_versiones)
+        formulario.addRow(self.iniciar_con_windows)
 
         # --- Vídeos ---
         self.navegador = QComboBox()
@@ -175,4 +184,6 @@ class DialogoOpciones(QDialog):
                                self.avisar.isChecked(), self.navegador.currentData(),
                                self.subtitulos.isChecked(), self.idiomas.text().strip() or "es,en",
                                self.incrustar.isChecked(), self.caratula.isChecked(),
-                               self.buscar_versiones.isChecked())
+                               self.buscar_versiones.isChecked(),
+                               self.iniciar_con_windows.isChecked()
+                               if self.iniciar_con_windows.isEnabled() else None)

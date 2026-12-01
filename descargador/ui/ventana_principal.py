@@ -48,7 +48,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from descargador import __version__, actualizacion_programa, categorias, historial, programador, sistema
+from descargador import (
+    __version__,
+    actualizacion_programa,
+    categorias,
+    historial,
+    instalacion,
+    programador,
+    sistema,
+)
 from descargador.entorno import EMPAQUETADO
 from descargador.config import CARPETA_DESCARGAS
 from descargador.historial import ESTADOS, REINTENTABLES, Descarga
@@ -931,7 +939,10 @@ class VentanaPrincipal(QMainWindow):
             self.ajustes.value(AJUSTE_AVISAR, True, type=bool),
             OPCIONES_VIDEO.navegador, OPCIONES_VIDEO.subtitulos, OPCIONES_VIDEO.idiomas,
             OPCIONES_VIDEO.incrustar_subtitulos, OPCIONES_VIDEO.caratula,
-            self.ajustes.value(AJUSTE_BUSCAR_VERSIONES, True, type=bool))
+            self.ajustes.value(AJUSTE_BUSCAR_VERSIONES, True, type=bool),
+            # Esto no se guarda en QSettings: lo que manda es el registro de Windows (también
+            # lo puede cambiar el instalador). None = no disponible (desde el código fuente).
+            instalacion.inicio_con_windows() if instalacion.INICIO_DISPONIBLE else None)
         dialogo = DialogoOpciones(actuales, self)
         if dialogo.exec() != DialogoOpciones.Accepted:
             return
@@ -952,6 +963,13 @@ class VentanaPrincipal(QMainWindow):
         self.ajustes.setValue(AJUSTE_CARATULA, nuevos.caratula)
         self.ajustes.setValue(AJUSTE_BUSCAR_VERSIONES, nuevos.buscar_versiones)
         self.accion_buscar_al_iniciar.setChecked(nuevos.buscar_versiones)   # menú Ayuda al día
+        if (nuevos.iniciar_con_windows is not None
+                and nuevos.iniciar_con_windows != actuales.iniciar_con_windows):
+            try:
+                instalacion.poner_inicio_con_windows(nuevos.iniciar_con_windows,
+                                                     Path(sys.executable))
+            except OSError as error:
+                QMessageBox.warning(self, "Iniciar con Windows", f"No se pudo cambiar: {error}")
         self._aplicar_opciones_video()
 
     def _aplicar_opciones_video(self) -> None:
@@ -1226,6 +1244,12 @@ class VentanaPrincipal(QMainWindow):
         self.bandeja.show()
         # Mantenemos su texto al día con el mismo reloj de 1 s de los reintentos.
         self.reloj_reintentos.timeout.connect(self._actualizar_bandeja)
+
+    def arrancar(self, minimizado: bool = False) -> None:
+        """Al abrir el programa: con --minimizado (al iniciar Windows) se queda solo el
+        icono de la bandeja; sin bandeja no habría forma de abrirla, así que se muestra."""
+        if not (minimizado and self.bandeja is not None):
+            self.show()
 
     def mostrar(self) -> None:
         self.showNormal()        # por si estaba minimizada
@@ -1568,10 +1592,14 @@ class VentanaPrincipal(QMainWindow):
         dialogo.lista.connect(self._aplicar_version)
         dialogo.exec()
 
-    def _aplicar_version(self, carpeta_nueva: str) -> None:
-        """La versión nueva está descomprimida: cerramos y el script la copia encima."""
+    def _aplicar_version(self, preparada: str) -> None:
+        """La versión nueva está lista: cerramos y un script la pone en su sitio.
+        `preparada` es el instalador nuevo (si estamos instalados) o la carpeta con el
+        .zip descomprimido (si somos portables)."""
+        es_instalador = Path(preparada).name == actualizacion_programa.NOMBRE_INSTALADOR
         destino = Path(sys.executable).parent
-        if not os.access(destino, os.W_OK):
+        # El instalador pide permisos él solo si hacen falta; copiar encima, no.
+        if not es_instalador and not os.access(destino, os.W_OK):
             QMessageBox.warning(self, "Actualizaciones",
                                 f"No tengo permiso para escribir en {destino}.\nDescarga la "
                                 "versión nueva desde GitHub y descomprímela a mano.")
@@ -1583,8 +1611,11 @@ class VentanaPrincipal(QMainWindow):
             if respuesta != QMessageBox.Yes:
                 return
         try:
-            actualizacion_programa.lanzar_reemplazo(Path(carpeta_nueva), destino,
-                                                    Path(sys.executable))
+            if es_instalador:
+                actualizacion_programa.lanzar_instalador(Path(preparada), Path(sys.executable))
+            else:
+                actualizacion_programa.lanzar_reemplazo(Path(preparada), destino,
+                                                        Path(sys.executable))
         except OSError as error:
             QMessageBox.warning(self, "Actualizaciones", f"No se pudo actualizar: {error}")
             return

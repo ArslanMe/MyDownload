@@ -3,12 +3,16 @@
 Pasos:
   1. buscar_version_nueva(): pregunta a la API de GitHub por la última Release y la
      compara con nuestra versión (descargador.__version__).
-  2. descargar(): baja su "Descargador-windows.zip" y comprueba su huella SHA-256.
-  3. preparar(): lo descomprime en una carpeta aparte, comprobando que no hay trampas.
-  4. lanzar_reemplazo(): Windows no deja sobrescribir un .exe que se está ejecutando.
-     Por eso escribimos un pequeño script de PowerShell que: espera a que el programa se
-     cierre, copia los archivos nuevos encima de los viejos y vuelve a abrirlo. Lo
-     lanzamos "por separado" y cerramos el programa.
+  2. descargar(): baja lo que toca y comprueba su huella SHA-256:
+       - si el programa está INSTALADO: "Descargador-instalador.exe";
+       - si es PORTABLE: "Descargador-windows.zip".
+  3. Windows no deja sobrescribir un .exe que se está ejecutando. Por eso escribimos un
+     pequeño script de PowerShell que espera a que el programa se cierre, hace el cambio
+     y lo vuelve a abrir. Lo lanzamos "por separado" y cerramos el programa.
+       - Instalado: lanzar_instalador() ejecuta el instalador nuevo en modo silencioso
+         (así Windows sabe la versión nueva en "Aplicaciones instaladas").
+       - Portable: preparar() descomprime el .zip comprobando que no hay trampas, y
+         lanzar_reemplazo() copia los archivos encima de los viejos.
 
 Solo se reemplaza cuando corremos como .exe. Con "python main.py" solo se avisa (el
 código se actualiza con "git pull").
@@ -32,6 +36,7 @@ from descargador.config import CARPETA_DATOS
 REPOSITORIO = "ArslanMe/MyDownload"
 API_ULTIMA = f"https://api.github.com/repos/{REPOSITORIO}/releases/latest"
 NOMBRE_ZIP = "Descargador-windows.zip"
+NOMBRE_INSTALADOR = "Descargador-instalador.exe"
 NOMBRE_EXE = "Descargador.exe"
 CARPETA = CARPETA_DATOS / "actualizacion"
 TIEMPO_ESPERA = 20
@@ -41,10 +46,15 @@ TIEMPO_ESPERA = 20
 class VersionNueva:
     version: str          # "0.2.0"
     notas: str            # el texto de la Release (lo que cambia)
-    url_zip: str
+    url: str              # el archivo que hay que bajar (el instalador o el .zip)
     tamano: int
-    huella: str | None    # SHA-256 del .zip, si GitHub la da
+    huella: str | None    # su SHA-256, si GitHub la da
     url_pagina: str       # la página de la Release, para verla en el navegador
+    nombre: str = NOMBRE_ZIP   # NOMBRE_INSTALADOR o NOMBRE_ZIP
+
+    @property
+    def es_instalador(self) -> bool:
+        return self.nombre == NOMBRE_INSTALADOR
 
 
 def a_tupla(version: str) -> tuple[int, ...]:
@@ -53,8 +63,10 @@ def a_tupla(version: str) -> tuple[int, ...]:
     return tuple(int(n) for n in re.findall(r"\d+", version))
 
 
-def buscar_version_nueva(actual: str = __version__, url: str = API_ULTIMA) -> VersionNueva | None:
-    """La última Release si es más nueva que `actual` y trae el .zip; si no, None.
+def buscar_version_nueva(actual: str = __version__, url: str = API_ULTIMA,
+                         instalado: bool = False) -> VersionNueva | None:
+    """La última Release si es más nueva que `actual` y trae lo que necesitamos (el
+    instalador si estamos instalados, el .zip si somos portables); si no, None.
     Lanza OSError si no hay conexión (quien llama decide si avisar o callar)."""
     peticion = Request(url, headers={"Accept": "application/vnd.github+json",
                                      "User-Agent": "Descargador"})
@@ -63,29 +75,35 @@ def buscar_version_nueva(actual: str = __version__, url: str = API_ULTIMA) -> Ve
     etiqueta = datos.get("tag_name") or ""
     if datos.get("draft") or datos.get("prerelease") or a_tupla(etiqueta) <= a_tupla(actual):
         return None
-    zip_ = next((a for a in datos.get("assets", []) if a.get("name") == NOMBRE_ZIP), None)
-    if zip_ is None:
-        return None    # Release sin .zip (aún construyéndose): ya lo veremos otro día
-    digest = zip_.get("digest") or ""
+    archivos = {a.get("name"): a for a in datos.get("assets", [])}
+    # Instalado: mejor el instalador. Si esa Release no lo trae (las antiguas solo traían
+    # el .zip), el .zip también sirve: se copia encima igual que en el portable.
+    preferidos = [NOMBRE_INSTALADOR, NOMBRE_ZIP] if instalado else [NOMBRE_ZIP]
+    elegido = next((archivos[n] for n in preferidos if n in archivos), None)
+    if elegido is None:
+        return None    # Release aún sin archivos (construyéndose): ya lo veremos otro día
+    digest = elegido.get("digest") or ""
     return VersionNueva(
         version=etiqueta.lstrip("vV"),
         notas=datos.get("body") or "",
-        url_zip=zip_["browser_download_url"],
-        tamano=zip_.get("size") or 0,
+        url=elegido["browser_download_url"],
+        tamano=elegido.get("size") or 0,
         huella=digest.removeprefix("sha256:") if digest.startswith("sha256:") else None,
         url_pagina=datos.get("html_url") or f"https://github.com/{REPOSITORIO}/releases",
+        nombre=elegido["name"],
     )
 
 
 def descargar(nueva: VersionNueva, al_progresar: Callable[[int, int], None] | None = None,
               cancelar: Callable[[], bool] | None = None) -> Path:
-    """Baja el .zip a la carpeta de actualización y comprueba su huella. Devuelve la ruta."""
+    """Baja el instalador o el .zip a la carpeta de actualización y comprueba su huella.
+    Devuelve la ruta."""
     CARPETA.mkdir(parents=True, exist_ok=True)
-    destino = CARPETA / NOMBRE_ZIP
+    destino = CARPETA / nueva.nombre
     temporal = destino.with_name(destino.name + ".part")
     huella = hashlib.sha256()   # la calculamos MIENTRAS bajamos: sin leer el archivo dos veces
     bajado = 0
-    peticion = Request(nueva.url_zip, headers={"User-Agent": "Descargador"})
+    peticion = Request(nueva.url, headers={"User-Agent": "Descargador"})
     try:
         with urlopen(peticion, timeout=TIEMPO_ESPERA) as respuesta, open(temporal, "wb") as f:
             total = int(respuesta.headers.get("Content-Length") or nueva.tamano or 0)
@@ -158,22 +176,59 @@ Stop-Transcript | Out-Null
 """
 
 
+# El mismo truco para la versión instalada, pero en vez de copiar, ejecuta el instalador:
+#   /VERYSILENT        sin ventanas ni preguntas (instala en la misma carpeta de antes)
+#   /SUPPRESSMSGBOXES  ni siquiera mensajes de error emergentes
+#   /NORESTART         nunca reiniciar Windows
+#   /ACTUALIZAR        nuestro: le dice que es una actualización, para que no vuelva a
+#                      crear el icono del escritorio ni el inicio con Windows si los quitaste
+#   /LOG=...           su propio registro, por si algo falla
+# Si se instaló "para todos los usuarios", el instalador pedirá permiso (UAC) él solo.
+SCRIPT_INSTALADOR = r"""param([int]$Proceso, [string]$Instalador, [string]$Registro, [string]$Exe = "")
+Start-Transcript -Path $Registro -Force | Out-Null
+try { Wait-Process -Id $Proceso -Timeout 120 -ErrorAction Stop } catch { }
+Start-Sleep -Seconds 1
+$log = Join-Path (Split-Path $Registro) "instalador.log"
+$argumentos = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/ACTUALIZAR", "/LOG=`"$log`"")
+$p = Start-Process -FilePath $Instalador -ArgumentList $argumentos -Wait -PassThru
+if ($p.ExitCode -eq 0) {
+    Write-Output "Actualizado"
+    Remove-Item -LiteralPath $Instalador -Force -ErrorAction SilentlyContinue
+} else {
+    Write-Output "El instalador terminó con el código $($p.ExitCode)"
+}
+if ($Exe) { Start-Process -FilePath $Exe }
+Stop-Transcript | Out-Null
+"""
+
+
 def lanzar_reemplazo(origen: Path, destino: Path, exe: Path | None,
                      proceso: int | None = None) -> Path:
-    """Escribe el script y lo lanza aparte de este programa. Devuelve la ruta del registro
-    (lo que el script escribe), por si hay que revisar qué pasó.
+    """Portable: escribe el script de copiar y lo lanza aparte de este programa.
+    Devuelve la ruta del registro (lo que el script escribe), por si hay que revisar qué
+    pasó."""
+    return _lanzar_script("reemplazar", SCRIPT, ["-Origen", str(origen), "-Destino", str(destino)],
+                          exe, proceso)
 
-    Todo lo que PowerShell escriba (también sus errores, si ni siquiera llega a arrancar
-    el script) va a "reemplazar.salida.txt", junto al registro."""
+
+def lanzar_instalador(instalador: Path, exe: Path | None, proceso: int | None = None) -> Path:
+    """Instalado: escribe el script que ejecuta el instalador nuevo y lo lanza aparte."""
+    return _lanzar_script("instalar", SCRIPT_INSTALADOR, ["-Instalador", str(instalador)],
+                          exe, proceso)
+
+
+def _lanzar_script(nombre: str, codigo: str, propios: list[str], exe: Path | None,
+                   proceso: int | None) -> Path:
+    """Todo lo que PowerShell escriba (también sus errores, si ni siquiera llega a arrancar
+    el script) va a "<nombre>.salida.txt", junto al registro."""
     if sys.platform != "win32":
         raise OSError("La actualización automática solo funciona en Windows")
     CARPETA.mkdir(parents=True, exist_ok=True)
-    script = CARPETA / "reemplazar.ps1"
-    script.write_text(SCRIPT, encoding="utf-8-sig")   # PowerShell prefiere UTF-8 con BOM
-    registro = CARPETA / "reemplazar.log"
+    script = CARPETA / f"{nombre}.ps1"
+    script.write_text(codigo, encoding="utf-8-sig")   # PowerShell prefiere UTF-8 con BOM
+    registro = CARPETA / f"{nombre}.log"
     argumentos = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
-                  "-Proceso", str(proceso or os.getpid()), "-Origen", str(origen),
-                  "-Destino", str(destino), "-Registro", str(registro)]
+                  "-Proceso", str(proceso or os.getpid()), *propios, "-Registro", str(registro)]
     if exe:
         # Solo si hay algo que pasar: con -File, un argumento vacío ("") puede perderse y
         # descolocar los siguientes.
@@ -182,7 +237,7 @@ def lanzar_reemplazo(origen: Path, destino: Path, exe: Path | None,
     # (Con DETACHED_PROCESS no tendría ninguna y puede cerrarse sin hacer nada.) El hijo
     # sigue vivo aunque este programa se cierre: en Windows, cerrar el padre no mata a
     # sus hijos.
-    with open(CARPETA / "reemplazar.salida.txt", "w", encoding="utf-8") as salida:
+    with open(CARPETA / f"{nombre}.salida.txt", "w", encoding="utf-8") as salida:
         subprocess.Popen(argumentos, creationflags=0x08000000, stdin=subprocess.DEVNULL,
                          stdout=salida, stderr=subprocess.STDOUT, close_fds=True)
     return registro

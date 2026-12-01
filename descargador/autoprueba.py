@@ -53,8 +53,9 @@ def ejecutar(destino: str, url_prueba: str | None, version_yt_dlp: str) -> int:
 
     def qt():
         import PySide6
-        from PySide6.QtWidgets import QApplication   # basta con que cargue sin error
-        return f"{PySide6.__version__} ({QApplication.__name__} disponible)"
+        from PySide6.QtNetwork import QLocalServer   # para "una sola copia abierta"
+        from PySide6.QtWidgets import QApplication   # basta con que carguen sin error
+        return f"{PySide6.__version__} ({QApplication.__name__} y {QLocalServer.__name__} disponibles)"
 
     def extractores():
         from descargador.motor.descarga import es_sitio_de_video
