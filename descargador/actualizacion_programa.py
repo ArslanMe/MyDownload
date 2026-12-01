@@ -139,7 +139,7 @@ def preparar(zip_: Path) -> Path:
 # archivo tarda en liberarse). No usamos /MIR, que BORRARÍA lo que no esté en la
 # versión nueva: si el usuario guardó algo suyo en la carpeta del programa, se respeta.
 # robocopy devuelve códigos 0-7 cuando todo va bien y 8 o más si algo falla.
-SCRIPT = r"""param([int]$Proceso, [string]$Origen, [string]$Destino, [string]$Exe, [string]$Registro)
+SCRIPT = r"""param([int]$Proceso, [string]$Origen, [string]$Destino, [string]$Registro, [string]$Exe = "")
 Start-Transcript -Path $Registro -Force | Out-Null
 try { Wait-Process -Id $Proceso -Timeout 120 -ErrorAction Stop } catch { }
 Start-Sleep -Seconds 1
@@ -158,22 +158,31 @@ Stop-Transcript | Out-Null
 
 def lanzar_reemplazo(origen: Path, destino: Path, exe: Path | None,
                      proceso: int | None = None) -> Path:
-    """Escribe el script y lo lanza desacoplado de este programa. Devuelve la ruta del
-    registro (lo que el script escribe), por si hay que revisar qué pasó."""
+    """Escribe el script y lo lanza aparte de este programa. Devuelve la ruta del registro
+    (lo que el script escribe), por si hay que revisar qué pasó.
+
+    Todo lo que PowerShell escriba (también sus errores, si ni siquiera llega a arrancar
+    el script) va a "reemplazar.salida.txt", junto al registro."""
     if sys.platform != "win32":
         raise OSError("La actualización automática solo funciona en Windows")
     CARPETA.mkdir(parents=True, exist_ok=True)
     script = CARPETA / "reemplazar.ps1"
     script.write_text(SCRIPT, encoding="utf-8-sig")   # PowerShell prefiere UTF-8 con BOM
     registro = CARPETA / "reemplazar.log"
-    # DETACHED_PROCESS: el script no depende de nuestra ventana; si cerramos el programa,
-    # él sigue. CREATE_NO_WINDOW: sin ventana negra de consola.
-    banderas = 0x00000008 | 0x08000000
-    subprocess.Popen(
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
-         "-Proceso", str(proceso or os.getpid()), "-Origen", str(origen),
-         "-Destino", str(destino), "-Exe", str(exe or ""), "-Registro", str(registro)],
-        creationflags=banderas, close_fds=True)
+    argumentos = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                  "-Proceso", str(proceso or os.getpid()), "-Origen", str(origen),
+                  "-Destino", str(destino), "-Registro", str(registro)]
+    if exe:
+        # Solo si hay algo que pasar: con -File, un argumento vacío ("") puede perderse y
+        # descolocar los siguientes.
+        argumentos += ["-Exe", str(exe)]
+    # CREATE_NO_WINDOW: PowerShell tiene consola (la necesita para arrancar) pero oculta.
+    # (Con DETACHED_PROCESS no tendría ninguna y puede cerrarse sin hacer nada.) El hijo
+    # sigue vivo aunque este programa se cierre: en Windows, cerrar el padre no mata a
+    # sus hijos.
+    with open(CARPETA / "reemplazar.salida.txt", "w", encoding="utf-8") as salida:
+        subprocess.Popen(argumentos, creationflags=0x08000000, stdin=subprocess.DEVNULL,
+                         stdout=salida, stderr=subprocess.STDOUT, close_fds=True)
     return registro
 
 

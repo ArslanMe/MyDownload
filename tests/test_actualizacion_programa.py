@@ -143,7 +143,11 @@ def test_script_de_reemplazo_en_windows(api, tmp_path):
         if registro.exists() and "Actualizado" in registro.read_text(encoding="utf-8", errors="replace"):
             break
         time.sleep(1)
-    texto = registro.read_text(encoding="utf-8", errors="replace") if registro.exists() else ""
+    # Si falla, que el error cuente qué pasó: el registro del script y lo que escribió
+    # PowerShell (incluidos sus errores, si el script ni siquiera arrancó).
+    salida = registro.with_name("reemplazar.salida.txt")
+    texto = "\n".join(f"--- {r.name}:\n" + r.read_text(encoding="utf-8", errors="replace")
+                      for r in (registro, salida) if r.exists())
     assert (destino / "Descargador.exe").read_text() == "nuevo", texto
     assert (destino / "_internal" / "datos.txt").read_text() == "nuevo"
     assert (destino / "mis_notas.txt").read_text() == "del usuario"   # no se borra lo ajeno
