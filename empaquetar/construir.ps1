@@ -50,12 +50,28 @@ function Ejecutar([string]$programa, [string[]]$argumentos) {
     if ($LASTEXITCODE -ne 0) { throw "Falló: $programa $($argumentos -join ' ')" }
 }
 
+# Baja un archivo, con hasta 3 intentos: los servidores de descargas (también los de
+# GitHub) fallan a veces un momento, y no queremos que eso estropee la construcción.
+function Bajar([string]$url, [string]$destino) {
+    for ($intento = 1; ; $intento++) {
+        try {
+            Invoke-WebRequest $url -OutFile $destino
+            return
+        } catch {
+            Remove-Item $destino -ErrorAction SilentlyContinue
+            if ($intento -ge 3) { throw }
+            Write-Warning "Falló la descarga de $url (intento $intento): $($_.Exception.Message). Reintentando..."
+            Start-Sleep -Seconds (5 * $intento)
+        }
+    }
+}
+
 # Descarga un .zip (si no está ya en la caché), lo descomprime y copia los .exe pedidos a bin\.
 function Preparar-Programa([string]$nombre, [string]$url, [string[]]$ejecutables) {
     $zip = Join-Path $cache "$nombre.zip"
     if (-not (Test-Path $zip)) {
         Write-Host "Descargando $nombre..."
-        Invoke-WebRequest $url -OutFile $zip
+        Bajar $url $zip
     }
     $carpeta = Join-Path $cache $nombre
     Expand-Archive $zip -DestinationPath $carpeta -Force
@@ -93,10 +109,10 @@ $version7z = ($final.AbsoluteUri -split "/")[-1]                   # "26.01"
 $descargas7z = "https://github.com/ip7z/7zip/releases/download/$version7z"
 $instalador7z = Join-Path $cache "7z-$version7z-x64.exe"
 $siete_r = Join-Path $cache "7zr-$version7z.exe"
-if (-not (Test-Path $instalador7z)) {
+if (-not ((Test-Path $instalador7z) -and (Test-Path $siete_r))) {
     Write-Host "Descargando 7-Zip $version7z..."
-    Invoke-WebRequest "$descargas7z/7z$($version7z -replace '\.', '')-x64.exe" -OutFile $instalador7z
-    Invoke-WebRequest "$descargas7z/7zr.exe" -OutFile $siete_r
+    Bajar "$descargas7z/7z$($version7z -replace '\.', '')-x64.exe" $instalador7z
+    Bajar "$descargas7z/7zr.exe" $siete_r
 }
 Ejecutar $siete_r @("e", "-y", "-o$bin", $instalador7z, "7z.exe", "7z.dll")
 Write-Host "7-Zip $version7z listo"
