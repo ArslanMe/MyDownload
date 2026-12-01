@@ -21,6 +21,14 @@ Pega un enlace y el programa decide cómo bajarlo:
   - **Volúmenes** (`.part1.rar`, `.7z.001`, `.r00`, `.z01`…) agrupados en su propio paquete; los enlaces que **ya están en tu lista** salen desmarcados.
   - **Carpetas "Index of /"** de un servidor, con sus subcarpetas: se descargan con el mismo árbol.
   - **Releases de GitHub**: todos sus archivos con tamaño y suma SHA-256.
+- **Extensión del navegador** (Chrome, Edge, Brave, Opera y Firefox; carpeta `extension/`):
+  - botón derecho sobre enlaces, vídeos e imágenes → *Descargar con el Descargador*;
+  - *Capturar los enlaces de esta página* o *de la selección* → al capturador;
+  - casilla para **interceptar las descargas del navegador**, como IDM;
+  - manda Referer y cookies, para los archivos que exigen sesión iniciada (no se guardan);
+  - si el programa está cerrado, lo abre (`descargador://`).
+  - Habla con el programa por `127.0.0.1:9614`, que solo acepta extensiones (no páginas web).
+  - Instalación: *Ayuda → Extensión del navegador…*.
 - **Sumas de comprobación**: si se conoce la SHA-256 de un archivo (p. ej. en una Release de GitHub), se comprueba sola al terminar (**Completado ✓**). Y con *Comprobar suma (SHA-256)…* calculas la de cualquier descarga (MD5, SHA-1, SHA-256 o SHA-512) y la comparas con la que publica la web.
 - **Varias conexiones por descarga** (archivos normales): si el servidor lo permite, el archivo se baja en trozos por varias conexiones a la vez (8 por defecto, ajustable de 1 a 16 en la barra). En servidores que limitan la velocidad de cada conexión, va varias veces más rápido.
 - **Reanudar**: una descarga cancelada, cortada o interrumpida al cerrar el programa sigue **por donde iba** con *Reintentar*, sin volver a bajar lo que ya tenía, **también los vídeos**. Antes de continuar un archivo se comprueba que no ha cambiado en el servidor; si cambió, empieza de cero.
@@ -128,6 +136,10 @@ git push origin v1.0.0
 ```
 main.py                        Punto de entrada: activa el yt-dlp más nuevo y abre la ventana
 tests/                         Pruebas automáticas (pytest) y servidor de pruebas con fallos
+extension/                     La extensión del navegador (Manifest V3):
+                                 manifest.json   qué es y qué permisos pide
+                                 fondo.js        menús, interceptar descargas y hablar con el programa
+                                 ventana.html/js la ventanita del icono
 empaquetar/                    Construcción del .exe, el .zip y el instalador (construir.ps1,
                                descargador.spec, instalador.iss, probar_instalador.ps1, icono)
 descargador/
@@ -138,7 +150,8 @@ descargador/
 ├── categorias.py              Categorías de la lista (Vídeo, Programas, Terminadas…)
 ├── programador.py             Qué está programado y cuándo toca empezar o parar
 ├── actualizacion_programa.py  Buscar, descargar e instalar versiones nuevas del programa
-├── instalacion.py             ¿Instalado o portable? e "Iniciar con Windows" (registro)
+├── instalacion.py             ¿Instalado o portable?, "Iniciar con Windows" y descargador://
+├── puente.py                  Buzón HTTP en 127.0.0.1:9614 para la extensión del navegador
 ├── sistema.py                 Apagar, suspender o hibernar Windows
 ├── motor/                     Lógica de descarga, SIN interfaz (se puede usar desde un script)
 │   ├── descarga.py            Decide el motor (yt-dlp o HTTP) y define las calidades
@@ -162,6 +175,8 @@ descargador/
     ├── progreso.py            Ventana de progreso con los trozos de cada conexión
     ├── huella.py              Diálogo "Comprobar suma…"
     ├── instancia.py           Una sola copia abierta (canal local + mutex para el instalador)
+    ├── puente.py              Pasa los pedidos de la extensión a la ventana (señal de Qt)
+    ├── extension.py           Diálogo "Extensión del navegador" y su carpeta fija
     ├── ayuda.py               Ventana de ayuda (lee recursos/ayuda.md)
     ├── acerca.py              "Acerca del Descargador": versión, autor y licencias
     ├── actualizacion.py       Aviso de versión nueva y su descarga

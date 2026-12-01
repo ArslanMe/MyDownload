@@ -88,3 +88,33 @@ def test_una_sola_copia(app):
     assert segunda.returncode == 0                  # la segunda encontró a la primera
     assert pedidos == [1]                           # y la primera recibió "mostrar"
     primera.cerrar()
+
+
+# --------------------------------------------------------------------------------------
+# Copia de la extensión del navegador en una carpeta fija
+# --------------------------------------------------------------------------------------
+
+def test_copia_de_la_extension(tmp_path):
+    import json
+
+    from descargador.ui import extension
+
+    incluida = extension.carpeta_incluida()
+    manifiesto = json.loads((incluida / "manifest.json").read_text(encoding="utf-8"))
+    assert manifiesto["manifest_version"] == 3
+    # Todos los archivos que nombra el manifiesto existen de verdad.
+    for ruta in [*manifiesto["icons"].values(), manifiesto["action"]["default_popup"],
+                 manifiesto["background"]["service_worker"]]:
+        assert (incluida / ruta).is_file(), ruta
+
+    destino = tmp_path / "extension"
+    assert not extension.actualizar_copia(incluida, destino)    # aún no preparada: nada
+    extension.preparar_copia(incluida, destino)
+    assert extension.version_de(destino) == manifiesto["version"]
+    assert not extension.actualizar_copia(incluida, destino)    # misma versión: nada
+    # Una versión vieja preparada antes se pone al día.
+    viejo = json.loads((destino / "manifest.json").read_text(encoding="utf-8"))
+    viejo["version"] = "0.0.1"
+    (destino / "manifest.json").write_text(json.dumps(viejo), encoding="utf-8")
+    assert extension.actualizar_copia(incluida, destino)
+    assert extension.version_de(destino) == manifiesto["version"]

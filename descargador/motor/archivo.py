@@ -26,6 +26,7 @@ import os
 import re
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 from urllib.error import HTTPError
@@ -49,6 +50,33 @@ REINTENTOS = 5              # fallos seguidos de una conexión antes de rendirse
 SUFIJO_PARTE = ".part"
 SUFIJO_ESTADO = ".part.estado"
 
+
+
+@dataclass(frozen=True)
+class Sesion:
+    """Lo que el navegador mandaría con la petición, para los archivos que lo necesitan
+    (los manda la extensión del navegador):
+
+    - referer: la página desde la que se pulsó el enlace. Algunas webs solo sirven el
+      archivo si vienes "desde" su página.
+    - cookies: tu sesión iniciada en esa web ("nombre=valor; otro=valor"). Sin ellas,
+      un archivo de una zona privada daría error o una página de "inicia sesión".
+
+    Las cookies son como la llave de tu cuenta: SOLO se mandan al servidor del enlace
+    original. Si ese servidor nos redirige a otro (p. ej. a un CDN), allí no van.
+    """
+    referer: str = ""
+    cookies: str = ""
+
+    def para(self, url_original: str, url: str) -> "Sesion":
+        """La sesión que toca mandar a `url`: sin cookies si es otro servidor."""
+        if urlparse(url).hostname == urlparse(url_original).hostname:
+            return self
+        return Sesion(self.referer)
+
+
+SIN_SESION = Sesion()
+
 # al_progresar(nombre, descargado, total, velocidad, conexiones, trozos). Si lanza una
 # excepción (así cancela la interfaz), la descarga se detiene; lo bajado se conserva si se
 # puede reanudar. "trozos" es una foto de los segmentos (ver _foto) o None si va por una
@@ -68,7 +96,7 @@ class _SinRangos(Exception):
 
 
 def abrir(url: str, metodo: str = "GET", tiempo_espera: float = TIEMPO_ESPERA,
-          cabeceras: dict | None = None):
+          cabeceras: dict | None = None, sesion: Sesion = SIN_SESION):
     """Se conecta y devuelve la respuesta SIN leer el contenido todavía.
 
     Así podemos mirar las cabeceras (qué tipo de contenido es, cuánto pesa, cómo se
@@ -78,6 +106,13 @@ def abrir(url: str, metodo: str = "GET", tiempo_espera: float = TIEMPO_ESPERA,
     usa el capturador para saber el tamaño de 50 archivos sin descargarlos.
     """
     peticion = Request(url, headers={**CABECERAS, **(cabeceras or {})}, method=metodo)
+    if sesion.referer:
+        peticion.add_header("Referer", sesion.referer)
+    if sesion.cookies:
+        # "unredirected": si el servidor nos redirige a otro sitio, urllib copia las
+        # demás cabeceras a la petición nueva, pero ESTA no. Así las cookies no salen
+        # del servidor al que pertenecen.
+        peticion.add_unredirected_header("Cookie", sesion.cookies)
     return urlopen(peticion, timeout=tiempo_espera)
 
 
@@ -92,7 +127,7 @@ def es_pagina_web(respuesta) -> bool:
 # --------------------------------------------------------------------------------------
 
 def descargar(url: str, respuesta, carpeta: Path, al_progresar: CallbackArchivo,
-              conexiones: int = CONEXIONES_POR_DEFECTO) -> Path:
+              conexiones: int = CONEXIONES_POR_DEFECTO, sesion: Sesion = SIN_SESION) -> Path:
     """Descarga el archivo de `respuesta` (ya abierta con abrir(url)) y devuelve su ruta.
 
     Elige el método según lo que permita el servidor:
@@ -114,14 +149,15 @@ def descargar(url: str, respuesta, carpeta: Path, al_progresar: CallbackArchivo,
     destino, segmentos = _preparar(carpeta, nombre, url, total, validadores)
     try:
         descarga = _DescargaSegmentada(url, url_final, destino, total, validadores,
-                                       segmentos, conexiones, al_progresar)
+                                       segmentos, conexiones, al_progresar,
+                                       sesion.para(url, url_final))
         try:
             return descarga.ejecutar()
         except _SinRangos:
             # El servidor dijo que admitía trozos pero no lo cumple (o el archivo cambió):
             # empezamos de cero, con una sola conexión.
             _borrar_parcial(destino)
-            return _una_conexion(abrir(url), carpeta, al_progresar, destino)
+            return _una_conexion(abrir(url, sesion=sesion), carpeta, al_progresar, destino)
     finally:
         with _candado_en_uso:
             _en_uso.discard(destino)
@@ -203,8 +239,9 @@ class _DescargaSegmentada:
     """
 
     def __init__(self, url, url_final, destino, total, validadores, segmentos,
-                 conexiones, al_progresar):
+                 conexiones, al_progresar, sesion: Sesion = SIN_SESION):
         self.url, self.url_final = url, url_final
+        self.sesion = sesion      # ya preparada para url_final (ver Sesion.para)
         self.destino, self.total = destino, total
         self.validadores, self.segmentos = validadores, segmentos
         self.conexiones = max(1, conexiones)
@@ -344,7 +381,7 @@ class _DescargaSegmentada:
             # If-Range: "dame este trozo SOLO si el archivo sigue siendo el mismo; si
             # cambió, mándame el archivo entero". Así nunca mezclamos dos versiones.
             cabeceras["If-Range"] = self.validadores["if_range"]
-        respuesta = abrir(self.url_final, cabeceras=cabeceras)
+        respuesta = abrir(self.url_final, cabeceras=cabeceras, sesion=self.sesion)
         with respuesta:
             if respuesta.status != 206:   # 206 Partial Content = "aquí tienes el trozo"
                 raise _SinRangos()

@@ -34,6 +34,7 @@ a = Analysis(
         (str(DEPENDENCIAS / "yt-dlp"), "yt-dlp"),    # los .whl de yt-dlp y yt-dlp-ejs
         (str(RAIZ / "descargador" / "recursos"), "descargador/recursos"),  # icono y ayuda
         (str(RAIZ / "LICENSE"), "."),                # "Ver licencia" en Acerca de
+        (str(RAIZ / "extension"), "extension"),      # la extensión del navegador
     ],
     excludes=sorted(NO_HACEN_FALTA),
 )

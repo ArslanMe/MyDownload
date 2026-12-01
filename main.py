@@ -5,6 +5,8 @@ Opciones:
         comprueba una instalación sin abrir la ventana
     python main.py --minimizado
         arranca escondido en la bandeja (lo usa "Iniciar con Windows")
+    Descargador.exe descargador://abrir
+        lo usa la extensión del navegador para abrir el programa si está cerrado
 """
 import sys
 from pathlib import Path
@@ -32,6 +34,7 @@ def main() -> int:
     from PySide6.QtWidgets import QApplication
 
     from descargador import instalacion
+    from descargador.ui.extension import actualizar_copia
     from descargador.ui.instancia import InstanciaUnica
     from descargador.ui.ventana_principal import VentanaPrincipal
 
@@ -47,6 +50,10 @@ def main() -> int:
     instancia.escuchar()
     # Si "Iniciar con Windows" apunta a otra carpeta (moviste el portable), lo corregimos.
     instalacion.reparar_inicio(Path(sys.executable))
+    # Que "descargador://" (lo usa la extensión del navegador) abra ESTE .exe.
+    instalacion.registrar_protocolo(Path(sys.executable))
+    # Si preparaste la carpeta de la extensión y esta versión trae otra, la ponemos al día.
+    actualizar_copia()
 
     # Con el icono en la bandeja, esconder la ventana no debe cerrar el programa (Qt lo
     # cierra por defecto al cerrarse la última ventana). La ventana sale explícitamente

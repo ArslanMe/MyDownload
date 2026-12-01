@@ -55,6 +55,10 @@ class Descarga:
     formato_nombre: str = ""    # lo que se ve en la columna Formato
     huella: str = ""            # suma SHA-256 publicada (se comprueba al terminar)
     verificada: bool = False    # True si se comprobó que coincide
+    # La página desde la que se pidió (lo manda la extensión del navegador): algunas webs
+    # solo sirven el archivo si vienes de su página. Las COOKIES no se guardan aquí, a
+    # propósito: son tu sesión y no deben quedarse en un archivo (ver ventana._iniciar).
+    referer: str = ""
 
 
 def cargar() -> list[Descarga]:

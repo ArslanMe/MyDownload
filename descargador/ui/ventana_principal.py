@@ -75,6 +75,7 @@ from descargador.motor.descarga import (
     id_de_video,
 )
 from descargador.motor import archivo
+from descargador.motor.archivo import Sesion
 from descargador.motor.limitador import LIMITADOR
 from descargador.ui.opciones import DialogoOpciones, ValoresOpciones
 from descargador.ui.programador import DialogoCuentaAtras, DialogoProgramador
@@ -87,6 +88,8 @@ from descargador.ui.hilo_analisis import HiloAnalisis
 from descargador.ui.acerca import DialogoAcercaDe
 from descargador.ui.actualizacion import DialogoVersionNueva, HiloBuscarVersion
 from descargador.ui.ayuda import DialogoAyuda
+from descargador.ui.extension import DialogoExtension
+from descargador.ui.puente import PuenteQt
 from descargador.ui.huella import DialogoHuella
 from descargador.ui.formatos import DialogoFormatos, HiloFormatos
 from descargador.ui.progreso import DialogoProgreso
@@ -148,6 +151,7 @@ AJUSTE_IDIOMAS = "videos/idiomas"
 AJUSTE_INCRUSTAR = "videos/incrustar_subtitulos"
 AJUSTE_CARATULA = "videos/caratula"
 AJUSTE_BUSCAR_VERSIONES = "programa/buscar_versiones"
+AJUSTE_EXTENSION = "extension/activada"
 SIMULTANEAS_POR_DEFECTO = 3
 
 # Cada celda de Qt puede guardar datos "invisibles" además del texto, en distintos
@@ -227,6 +231,10 @@ class VentanaPrincipal(QMainWindow):
         self.busqueda_manual = False
         self.ventana_ayuda = None
         self.bandeja: Bandeja | None = None   # se crea al final, si Windows tiene bandeja
+        # Cookies que mandó la extensión del navegador, por descarga. Solo en memoria: al
+        # cerrar el programa se olvidan (si una descarga sigue otro día sin ellas y la
+        # web las exige, basta con volver a mandarla desde el navegador).
+        self.cookies: dict[int, str] = {}
 
         # Pausar la cola: lo que espera no arranca, y lo que estaba en marcha se detiene
         # y vuelve al principio de la cola (conservando lo bajado).
@@ -354,6 +362,12 @@ class VentanaPrincipal(QMainWindow):
         self.setCentralWidget(self.pestanas)
         self.capturador.anadir_a_descargas.connect(self.al_anadir_desde_capturador)
         self.capturador.ya_en_lista = self._ya_en_lista
+
+        # El puente con la extensión del navegador (ver descargador/puente.py).
+        self.puente = PuenteQt(self)
+        self.puente.pedido.connect(self.al_recibir_pedido)
+        if self.ajustes.value(AJUSTE_EXTENSION, True, type=bool):
+            self._encender_puente()
         self.capturador.aviso.connect(self.al_avisar_capturador)
         # Al entrar en una pestaña, quitamos el contador de novedades de su título.
         self.pestanas.currentChanged.connect(self._al_cambiar_pestana)
@@ -507,6 +521,7 @@ class VentanaPrincipal(QMainWindow):
         self.accion_ayuda.setShortcut(QKeySequence.HelpContents)
         self.accion_ayuda.triggered.connect(self.abrir_ayuda)
         menu.addAction(self.accion_ayuda)
+        menu.addAction("Extensión del navegador…", lambda: DialogoExtension(self).exec())
         menu.addSeparator()
         menu.addAction("Buscar actualizaciones ahora…", lambda: self.buscar_version(silencioso=False))
         # Casilla dentro del menú (checkable): la misma preferencia que en Opciones.
@@ -687,6 +702,38 @@ class VentanaPrincipal(QMainWindow):
         self.pestanas.setCurrentIndex(0)  # mostramos la pestaña Descargas
         self.statusBar().showMessage(f"{len(seleccion)} enlace(s) añadido(s) a la cola", 5000)
 
+    # ---- Extensión del navegador ----
+
+    def _encender_puente(self) -> None:
+        error = self.puente.encender()
+        if error:
+            self.statusBar().showMessage(f"Extensión del navegador: {error}", 15000)
+
+    def al_recibir_pedido(self, pedido) -> None:
+        """La extensión manda enlaces: a descargar ya, o al capturador para elegir."""
+        urls = [e.url for e in pedido.enlaces]
+        if pedido.accion == "capturar":
+            self.capturador.capturar_de_pagina(pedido.titulo or "Página del navegador", urls)
+            self.pestanas.setCurrentWidget(self.capturador)
+            self.mostrar()       # para elegir hay que ver la ventana
+            return
+
+        formato = self.selector_formato.currentData()
+        for e in pedido.enlaces:
+            if tipo_enlace(e.url) == "lista":
+                self._leer_lista(e.url, self.carpeta, formato)
+            else:
+                # Un vídeo de una lista ("watch?v=...&list=...") desde el navegador: solo
+                # ese vídeo, sin preguntar (para la lista entera está el capturador).
+                self._encolar(e.nombre or e.url, e.url, self.carpeta, formato,
+                              es_video=es_sitio_de_video(e.url), referer=e.referer,
+                              cookies=e.cookies)
+        nombre = pedido.enlaces[0].nombre or pedido.enlaces[0].url
+        texto = nombre if len(urls) == 1 else f"{len(urls)} enlaces"
+        self.statusBar().showMessage(f"Recibido del navegador: {texto}", 5000)
+        if self.bandeja is not None and not self.isVisible():
+            self.bandeja.avisar("Añadido al Descargador", texto)
+
     def _ya_en_lista(self, enlace) -> bool:
         """¿Está ya este enlace en la lista de descargas? Los vídeos se comparan por su id
         (youtu.be/x y watch?v=x son el mismo); los archivos, por el enlace."""
@@ -764,13 +811,16 @@ class VentanaPrincipal(QMainWindow):
     # ---- La cola ----
 
     def _encolar(self, nombre: str, url: str, carpeta: Path, formato: Formato,
-                 directo: bool = False, es_video: bool | None = None, huella: str = "") -> None:
+                 directo: bool = False, es_video: bool | None = None, huella: str = "",
+                 referer: str = "", cookies: str = "") -> None:
         """Añade una fila "En cola" y, si hay hueco, la arranca enseguida."""
         d = Descarga(url=url, nombre=nombre, carpeta=str(carpeta), formato=formato.id,
-                     directo=directo, es_video=es_video, huella=huella)
+                     directo=directo, es_video=es_video, huella=huella, referer=referer)
         if formato.id.startswith("propio"):     # un formato concreto de "Formatos…"
             d.formato_propio, d.formato_nombre = formato.selector, formato.nombre
         id_descarga = self._agregar(d)
+        if cookies:
+            self.cookies[id_descarga] = cookies
         self.cola[id_descarga] = d
         self._arrancar_siguientes()
 
@@ -789,8 +839,9 @@ class VentanaPrincipal(QMainWindow):
     def _iniciar(self, id_descarga: int, d: Descarga) -> None:
         formato = (Formato(d.formato, d.formato_nombre, d.formato_propio) if d.formato_propio
                    else buscar_formato(d.formato))
+        sesion = Sesion(d.referer, self.cookies.get(id_descarga, ""))
         hilo = HiloDescarga(id_descarga, d.url, Path(d.carpeta), formato,
-                            self.selector_conexiones.value(), d.huella)
+                            self.selector_conexiones.value(), d.huella, sesion)
         # Conectamos las señales del hilo con métodos de la ventana. Como el hilo emite
         # desde otro hilo, Qt pone cada aviso "en cola" y lo ejecuta en el hilo principal.
         hilo.progreso.connect(self.al_progresar)
@@ -859,6 +910,7 @@ class VentanaPrincipal(QMainWindow):
             return
         d = self.descargas[id_descarga]
         d.reintentos = 0
+        self.cookies.pop(id_descarga, None)    # ya no hacen falta: fuera de la memoria
         # Si había huella esperada y hemos llegado aquí, es que el motor la comprobó y
         # coincide (si no, habría fallado con "La suma de comprobación no coincide").
         d.verificada = bool(d.huella)
@@ -942,7 +994,8 @@ class VentanaPrincipal(QMainWindow):
             self.ajustes.value(AJUSTE_BUSCAR_VERSIONES, True, type=bool),
             # Esto no se guarda en QSettings: lo que manda es el registro de Windows (también
             # lo puede cambiar el instalador). None = no disponible (desde el código fuente).
-            instalacion.inicio_con_windows() if instalacion.INICIO_DISPONIBLE else None)
+            instalacion.inicio_con_windows() if instalacion.INICIO_DISPONIBLE else None,
+            self.ajustes.value(AJUSTE_EXTENSION, True, type=bool))
         dialogo = DialogoOpciones(actuales, self)
         if dialogo.exec() != DialogoOpciones.Accepted:
             return
@@ -963,6 +1016,11 @@ class VentanaPrincipal(QMainWindow):
         self.ajustes.setValue(AJUSTE_CARATULA, nuevos.caratula)
         self.ajustes.setValue(AJUSTE_BUSCAR_VERSIONES, nuevos.buscar_versiones)
         self.accion_buscar_al_iniciar.setChecked(nuevos.buscar_versiones)   # menú Ayuda al día
+        self.ajustes.setValue(AJUSTE_EXTENSION, nuevos.extension)
+        if nuevos.extension:
+            self._encender_puente()
+        else:
+            self.puente.apagar()
         if (nuevos.iniciar_con_windows is not None
                 and nuevos.iniciar_con_windows != actuales.iniciar_con_windows):
             try:
@@ -1163,6 +1221,7 @@ class VentanaPrincipal(QMainWindow):
         # una petición de red. Les damos 3 s; si siguen, los cortamos. No pasa nada:
         # no han escrito nada que se vaya a usar (ver actualizador.py).
         self.capturador.detener_todo()
+        self.puente.apagar()
         otros = [h for h in (self.hilo_formatos, self.hilo_version) if h is not None]
         for hilo in [self.hilo_actualizacion, *self.hilos_analisis, *self.capturador.hilos, *otros]:
             _esperar_o_cortar(hilo)

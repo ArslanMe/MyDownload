@@ -108,9 +108,9 @@ begin
   Result := Pos('/ACTUALIZAR', Uppercase(GetCmdTail)) = 0;
 end;
 
-{ Al desinstalar: quitamos "Iniciar con Windows" si apunta a ESTA instalación (también si
-  lo activaste desde Opciones, que el desinstalador no conoce). Si apunta a otra copia
-  (un portable), lo dejamos: es de esa copia. }
+{ Al desinstalar: quitamos "Iniciar con Windows" y los enlaces "descargador://" (los
+  registra el propio programa, para la extensión del navegador) si apuntan a ESTA
+  instalación. Si apuntan a otra copia (un portable), los dejamos: son de esa copia. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Valor: String;
@@ -119,4 +119,8 @@ begin
     if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Descargador', Valor) then
       if Pos(Lowercase(ExpandConstant('{app}\Descargador.exe')), Lowercase(Valor)) > 0 then
         RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Descargador');
+  if CurUninstallStep = usPostUninstall then
+    if RegQueryStringValue(HKCU, 'Software\Classes\descargador\shell\open\command', '', Valor) then
+      if Pos(Lowercase(ExpandConstant('{app}\Descargador.exe')), Lowercase(Valor)) > 0 then
+        RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\descargador');
 end;

@@ -170,7 +170,7 @@ def buscar_formato(id_formato: str) -> Formato:
 def descargar(url: str, carpeta: Path, formato: Formato,
               al_progresar: CallbackProgreso | None = None,
               conexiones: int = archivo.CONEXIONES_POR_DEFECTO,
-              huella_esperada: str = "") -> Path | None:
+              huella_esperada: str = "", sesion: archivo.Sesion = archivo.SIN_SESION) -> Path | None:
     """Descarga `url` en `carpeta` y devuelve la ruta del archivo final (o None si no se
     pudo saber). Punto de entrada único: decide el motor y lo usa.
 
@@ -180,6 +180,9 @@ def descargar(url: str, carpeta: Path, formato: Formato,
     `conexiones`: cuántas conexiones a la vez usar con archivos normales, si el servidor
     lo permite (los vídeos los gestiona yt-dlp a su manera).
 
+    `sesion`: Referer y cookies del navegador (los manda la extensión), para archivos que
+    solo se descargan con la sesión iniciada. Ver archivo.Sesion.
+
     OJO: BLOQUEA hasta que la descarga termina (y puede conectarse a internet para
     decidir). Desde una interfaz gráfica hay que llamarla en otro hilo.
     """
@@ -187,7 +190,7 @@ def descargar(url: str, carpeta: Path, formato: Formato,
 
     if not es_sitio_de_video(url):
         # No es una web de vídeo conocida: nos conectamos y miramos QUÉ nos devuelve.
-        respuesta = archivo.abrir(url)
+        respuesta = archivo.abrir(url, sesion=sesion)
         if not archivo.es_pagina_web(respuesta):
             # Es un archivo: lo bajamos nosotros, con varias conexiones si se puede.
             def traducir(nombre, hecho, total, velocidad, activas, trozos):
@@ -196,12 +199,12 @@ def descargar(url: str, carpeta: Path, formato: Formato,
                 avisar(Progreso("descargando", nombre, "", porcentaje, velocidad,
                                 directo=True, conexiones=activas, total=total, eta=eta,
                                 trozos=trozos))
-            ruta = archivo.descargar(url, respuesta, carpeta, traducir, conexiones)
+            ruta = archivo.descargar(url, respuesta, carpeta, traducir, conexiones, sesion)
             return _verificar(ruta, huella_esperada, avisar)
         respuesta.close()  # es una página: cerramos y dejamos que yt-dlp la analice
 
     try:
-        ruta = _descargar_con_yt_dlp(url, carpeta, formato, avisar)
+        ruta = _descargar_con_yt_dlp(url, carpeta, formato, avisar, sesion=sesion)
     except Exception as error:
         if "Unsupported URL" in str(error):
             # Mensaje de yt-dlp poco claro para el usuario: lo traducimos.
@@ -346,7 +349,8 @@ def formato_elegido(f: FormatoDisponible) -> Formato:
 
 def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
                           al_progresar: CallbackProgreso,
-                          info_prefabricada: dict | None = None) -> Path | None:
+                          info_prefabricada: dict | None = None,
+                          sesion: archivo.Sesion = archivo.SIN_SESION) -> Path | None:
     """Descarga con yt-dlp, con la calidad indicada por `formato`.
 
     Es la misma lógica que prueba_motor.py, pero convertida en función:
@@ -396,6 +400,13 @@ def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
         "progress_hooks": [hook],
         "noprogress": True,   # que yt-dlp no pinte su propia barra: ya tenemos la nuestra
     }
+    # La sesión del navegador (de la extensión). yt-dlp convierte la cabecera Cookie en
+    # cookies de ESE dominio, así que tampoco las manda a otros servidores.
+    cabeceras = {"Referer": sesion.referer} if sesion.referer else {}
+    if sesion.cookies:
+        cabeceras["Cookie"] = sesion.cookies
+    if cabeceras:
+        opciones["http_headers"] = cabeceras
     if LIMITADOR.velocidad > 0:
         # Con límite, bloques pequeños y fijos: yt-dlp los agranda solo hasta varios MB,
         # y el freno del hook llegaría "a golpes" (4 MB, espera de 4 s, 4 MB...).

@@ -15,7 +15,13 @@ from dataclasses import replace
 
 from PySide6.QtCore import QThread, Signal
 
-from descargador.motor.capturador import Enlace, capturar, capturar_varios, comprobar
+from descargador.motor.capturador import (
+    Enlace,
+    capturar,
+    capturar_enlaces,
+    capturar_varios,
+    comprobar,
+)
 
 HILOS_TRABAJADORES = 8
 
@@ -25,9 +31,12 @@ class HiloCapturador(QThread):
     comprobado = Signal(int, object)  # índice del enlace en la Captura, Enlace ya comprobado
     fallido = Signal(str)             # mensaje de error
 
-    def __init__(self, urls: list[str]) -> None:
+    def __init__(self, urls: list[str], titulo: str | None = None) -> None:
         super().__init__()
         self.urls = urls     # uno o varios enlaces; varios se juntan en un paquete
+        # Con título: los enlaces ya vienen sacados de una página (la extensión del
+        # navegador) y no hay que entrar en ellos, solo clasificarlos.
+        self.titulo = titulo
         self._detener = False
 
     def detener(self) -> None:
@@ -36,7 +45,9 @@ class HiloCapturador(QThread):
 
     def run(self) -> None:
         try:
-            if len(self.urls) == 1:
+            if self.titulo is not None:
+                captura = capturar_enlaces(self.titulo, self.urls)
+            elif len(self.urls) == 1:
                 captura = capturar(self.urls[0])
             else:
                 captura = capturar_varios(self.urls)

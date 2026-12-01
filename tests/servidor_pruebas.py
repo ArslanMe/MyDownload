@@ -8,6 +8,11 @@ Rutas:  /archivo/<bytes>?opciones
     version=K         contenido y ETag distintos para cada K (simula un archivo que cambia)
     fallar_primeras=N las N primeras peticiones a esta ruta responden 500 (servidor caído
                       un rato: sirve para probar los reintentos automáticos)
+    cookie=X          responde 403 si la petición no trae la cookie X ("sesion=abc")
+    sin_cookies=1     responde 400 si la petición trae CUALQUIER cookie
+    referer=X         responde 403 si el Referer no es X
+
+        /redirigir?a=<url>   responde 302 hacia <url>
 
 El contenido es "aleatorio" pero repetible (misma ruta y versión -> mismos bytes), así
 las pruebas pueden comparar el archivo descargado con el original.
@@ -69,6 +74,12 @@ class _Manejador(BaseHTTPRequestHandler):
     def do_GET(self):
         servidor: ServidorPruebas = self.server
         partes = urlparse(self.path)
+        if partes.path == "/redirigir":
+            self.send_response(302)
+            self.send_header("Location", parse_qs(partes.query)["a"][0])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         m = re.fullmatch(r"/archivo/(\d+)", partes.path)
         if not m:
             self.send_error(404)
@@ -85,6 +96,16 @@ class _Manejador(BaseHTTPRequestHandler):
             servidor.peticiones_por_ruta[self.path] = n
         if n <= int(opciones.get("fallar_primeras", 0)):
             self.send_error(500, "Fallo provocado")
+            return
+        cookies = self.headers.get("Cookie") or ""
+        if "cookie" in opciones and opciones["cookie"] not in cookies:
+            self.send_error(403, "Hay que iniciar sesión")
+            return
+        if opciones.get("sin_cookies") == "1" and cookies:
+            self.send_error(400, "Me han llegado cookies que no son mías")
+            return
+        if "referer" in opciones and self.headers.get("Referer") != opciones["referer"]:
+            self.send_error(403, "Solo desde nuestra página")
             return
 
         with servidor.candado:
