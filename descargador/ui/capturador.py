@@ -473,7 +473,10 @@ class PanelCapturador(QWidget):
         fila.setText(COL_TAMANO, formatear_tamano(enlace.tamano))
         fila.setTextAlignment(COL_TAMANO, Qt.AlignRight | Qt.AlignVCenter)
         fila.setText(COL_SERVIDOR, enlace.servidor)
-        if enlace.disponible is None:
+        if enlace.disponible is None and enlace.detalle:
+            fila.setText(COL_DISPONIBLE, tr("No comprobado"))     # el motivo, en el tooltip
+            fila.setForeground(COL_DISPONIBLE, QBrush())
+        elif enlace.disponible is None:
             fila.setText(COL_DISPONIBLE, tr("Comprobando…") if not enlace.es_video_web or
                          enlace.nombre == enlace.url else "—")
             fila.setForeground(COL_DISPONIBLE, QBrush())

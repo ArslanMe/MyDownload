@@ -413,7 +413,8 @@ def estado_de(enlace: Enlace) -> str:
     if enlace.ya_en_lista:
         return N_("Ya en tu lista")
     if enlace.disponible is None:
-        return N_("Sin comprobar")
+        # Con detalle: se intentó y no se pudo saber (ver _comprobar_video).
+        return N_("No comprobado") if enlace.detalle else N_("Sin comprobar")
     return N_("En línea") if enlace.disponible else N_("Fuera de línea")
 
 
@@ -446,6 +447,11 @@ def comprobar(enlace: Enlace) -> Enlace:
     return enlace
 
 
+_NO_EXISTE = re.compile(
+    r"(?i)video unavailable|private video|video is private|has been removed|no longer available"
+    r"|does not exist|this video is not available|HTTP Error 404|account .*terminated")
+
+
 def _comprobar_video(enlace: Enlace) -> Enlace:
     """Para un vídeo, yt-dlp nos dice si existe y su título. El tamaño no lo damos:
     depende de la calidad que se elija al descargar.
@@ -455,10 +461,14 @@ def _comprobar_video(enlace: Enlace) -> Enlace:
     if enlace.nombre != enlace.url:
         return enlace
     try:
-        info = info_de_video(enlace.url)
+        info = info_de_video(enlace.url, procesar=False)
     except Exception as error:  # noqa: BLE001 - yt-dlp lanza varios tipos de error
-        enlace.disponible = False
         enlace.detalle = str(error).replace("ERROR: ", "").strip().splitlines()[0]
+        # "Fuera de línea" SOLO si el vídeo de verdad no está (borrado, privado...). Otros
+        # fallos (YouTube pide "confirma que no eres un bot", sin conexión, no se pudieron
+        # leer las cookies del navegador...) no dicen nada del vídeo: queda "No
+        # comprobado", marcado para descargar, y el motivo se ve al pasar el ratón.
+        enlace.disponible = False if _NO_EXISTE.search(enlace.detalle) else None
     else:
         enlace.disponible = True
         enlace.nombre = info.get("title") or enlace.nombre

@@ -58,7 +58,7 @@ Private or deleted videos in the playlist are skipped automatically.
 
 In **Tools → Options → Videos**:
 
-- **Use the session from**: the program uses your browser's session (its *cookies*) to download age-restricted videos, private videos you have access to, or members-only videos. It also makes YouTube ask "confirm you're not a bot" less often. It works best with **Firefox**; with Chrome and Edge you must close the browser first, and sometimes Windows does not allow reading their cookies.
+- **Use the session from**: the program uses your browser's session (its *cookies*) to download age-restricted videos, private videos you have access to, or members-only videos. It also makes YouTube ask "confirm you're not a bot" less often. It works best with **Firefox**: **Chrome and Edge**, on Windows, encrypt their cookies in a way that yt-dlp often **cannot read**. If they cannot be read, the program continues **without your session** (instead of failing) and shows a ⚠ on the download.
 - **Download subtitles**: in the languages you type (for example `es,en`). If a video has no real subtitles, the automatic ones are used. If YouTube does not allow downloading the subtitles (it happens often with translated automatic ones: "error 429"), **the video is downloaded anyway without them** and the status shows a ⚠: hover over it to see why.
 - **Embed them in the video**: they go inside the MP4 as a track you turn on in the player. If you uncheck it, they are saved as an `.srt` file next to the video.
 - **Use the thumbnail as cover art**: the video image becomes the cover (also in MP3s), and the title and author are saved inside the file.
@@ -83,7 +83,7 @@ Some websites are protected by **Cloudflare** and sometimes ask to verify in the
 The **Link grabber** tab lets you see **everything that can be downloaded** on a page before choosing.
 
 1. Paste the link of a page and press **Analyze**.
-2. A **package** appears with its files and videos: type, size, server and whether it is **online** (checked without downloading them).
+2. A **package** appears with its files and videos: type, size, server and whether it is **online** (checked without downloading them). **Offline** only means the file or video is not there (deleted, private…). If it could not be checked (for example, YouTube asks "confirm you're not a bot"), it says **Not checked** and stays checked: hover over it to see why.
 3. Check what you want (the package checkbox checks or unchecks everything).
 4. Press **Add checked to downloads**.
 5. In the **Downloads** tab they appear as **Not started** (and selected). If you want, change the quality of each video: right-click → **Quality** (or **Specific formats…** for one). Then press **Start** on the toolbar (with nothing selected, it starts all the ones not started).

@@ -998,7 +998,9 @@ class VentanaPrincipal(QMainWindow):
 
         d = self.descargas[id_descarga]
         if p.estado == "aviso":
-            d.aviso = p.parte      # se muestra al terminar (ver _texto_estado)
+            # Se muestra al terminar (ver _texto_estado). Puede haber varios avisos.
+            if p.parte not in d.aviso:
+                d.aviso = f"{d.aviso}\n{p.parte}".strip()
             return
         if p.titulo and p.titulo != d.nombre:
             d.nombre = p.titulo

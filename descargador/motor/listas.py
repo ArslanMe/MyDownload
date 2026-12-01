@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import sanitize_filename
 
-from descargador.motor.descarga import _opciones_comunes
+from descargador.motor.descarga import _opciones_comunes, con_o_sin_cookies
 
 
 @dataclass
@@ -62,9 +62,10 @@ def leer_lista(url: str) -> Lista:
 
     OJO: bloquea mientras consulta YouTube; desde la interfaz, llamarla en otro hilo.
     """
-    opciones = {**_opciones_comunes(), "extract_flat": "in_playlist"}
-    with YoutubeDL(opciones) as ydl:
-        info = ydl.extract_info(url, download=False)
+    def preguntar(opciones: dict) -> dict:
+        with YoutubeDL(opciones) as ydl:
+            return ydl.extract_info(url, download=False)
+    info = con_o_sin_cookies(preguntar, {**_opciones_comunes(), "extract_flat": "in_playlist"})
 
     if info.get("_type") != "playlist":
         # Resultó ser un solo vídeo: lo devolvemos como una lista de uno.
