@@ -14,6 +14,23 @@ from pathlib import Path
 from descargador import entorno
 
 
+def elegir_idioma(app):
+    """Carga el idioma elegido en Opciones ("automatico" = el de Windows) y la traducción
+    de Qt para sus propios textos (botones Sí/No/Cancelar, menús de copiar y pegar...).
+    El QTranslator se crea con la aplicación como "padre": así vive tanto como ella (si
+    se borrara, Qt dejaría de traducir)."""
+    from PySide6.QtCore import QLibraryInfo, QLocale, QSettings, QTranslator
+
+    from descargador import idioma
+
+    preferido = QSettings().value("apariencia/idioma", "automatico")
+    codigo = idioma.elegir(idioma.del_sistema(QLocale.system().name())
+                           if preferido == "automatico" else preferido)
+    traductor = QTranslator(app)
+    if traductor.load(f"qtbase_{codigo}", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+        app.installTranslator(traductor)
+
+
 def main() -> int:
     # -1. Lo primero de todo: PATH con FFmpeg/Deno incluidos y registro si no hay consola.
     entorno.preparar()
@@ -42,6 +59,8 @@ def main() -> int:
     # Nombre del programa: QSettings lo usa para saber DÓNDE guardar las preferencias.
     app.setOrganizationName("Descargador")
     app.setApplicationName("Descargador")
+    # El idioma, ANTES de crear ninguna ventana: los textos se traducen al crearlas.
+    elegir_idioma(app)
 
     # ¿Ya hay una copia abierta? Le pedimos que se muestre y esta no abre nada más.
     instancia = InstanciaUnica()

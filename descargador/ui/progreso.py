@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 from descargador.historial import ESTADOS, Descarga
 from descargador.motor.capturador import formatear_tamano
 from descargador.motor.descarga import Progreso, formatear_tiempo, formatear_velocidad
+from descargador.idioma import N_, tr
 
 
 class BarraTrozos(QWidget):
@@ -85,7 +86,7 @@ class BarraTrozos(QWidget):
 class DialogoProgreso(QDialog):
     cancelar = Signal()     # el usuario pulsó "Cancelar descarga"
 
-    COLUMNAS = ["N", "Inicio", "Fin", "Descargado", "%", "Estado"]
+    COLUMNAS = [N_("N"), N_("Inicio"), N_("Fin"), N_("Descargado"), "%", N_("Estado")]
 
     def __init__(self, d: Descarga, padre=None) -> None:
         super().__init__(padre)
@@ -106,25 +107,25 @@ class DialogoProgreso(QDialog):
         self.velocidad, self.restante, self.reanudable = QLabel(), QLabel(), QLabel()
 
         datos = QFormLayout()
-        datos.addRow("Enlace:", self.url)
-        datos.addRow("Estado:", self.estado)
-        datos.addRow("Tamaño:", self.tamano)
-        datos.addRow("Descargado:", self.bajado)
-        datos.addRow("Velocidad:", self.velocidad)
-        datos.addRow("Tiempo restante:", self.restante)
-        datos.addRow("Reanudable:", self.reanudable)
+        datos.addRow(tr("Enlace:"), self.url)
+        datos.addRow(tr("Estado:"), self.estado)
+        datos.addRow(tr("Tamaño:"), self.tamano)
+        datos.addRow(tr("Descargado:"), self.bajado)
+        datos.addRow(tr("Velocidad:"), self.velocidad)
+        datos.addRow(tr("Tiempo restante:"), self.restante)
+        datos.addRow(tr("Reanudable:"), self.reanudable)
 
         self.barra = BarraTrozos()
         self.tabla = QTableWidget(0, len(self.COLUMNAS))
-        self.tabla.setHorizontalHeaderLabels(self.COLUMNAS)
+        self.tabla.setHorizontalHeaderLabels([tr(c) for c in self.COLUMNAS])
         self.tabla.verticalHeader().setVisible(False)
         self.tabla.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.tabla.setSelectionMode(QAbstractItemView.NoSelection)
         self.tabla.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
 
-        self.boton_cancelar = QPushButton("Cancelar descarga")
+        self.boton_cancelar = QPushButton(tr("Cancelar descarga"))
         self.boton_cancelar.clicked.connect(self.cancelar)
-        cerrar = QPushButton("Cerrar")
+        cerrar = QPushButton(tr("Cerrar"))
         cerrar.clicked.connect(self.close)     # cerrar esta ventana NO para la descarga
         botones = QHBoxLayout()
         botones.addStretch()
@@ -134,7 +135,7 @@ class DialogoProgreso(QDialog):
         disposicion = QVBoxLayout(self)
         disposicion.addWidget(self.nombre)
         disposicion.addLayout(datos)
-        disposicion.addWidget(QLabel("Trozos que baja cada conexión:"))
+        disposicion.addWidget(QLabel(tr("Trozos que baja cada conexión:")))
         disposicion.addWidget(self.barra)
         disposicion.addWidget(self.tabla)
         disposicion.addLayout(botones)
@@ -146,8 +147,9 @@ class DialogoProgreso(QDialog):
         porcentaje = p.porcentaje or 0
         self.setWindowTitle(f"{porcentaje:.0f}% · {p.titulo or self.d.nombre}")
         self.nombre.setText(p.titulo or self.d.nombre)
-        conexiones = f" · {p.conexiones} conexiones" if p.conexiones > 1 else ""
-        texto = "Procesando…" if p.estado == "procesando" else f"Descargando {p.parte}".strip()
+        conexiones = tr(" · {n} conexiones", n=p.conexiones) if p.conexiones > 1 else ""
+        texto = (tr("Procesando…") if p.estado == "procesando"
+                 else tr("Descargando {parte}", parte=tr(p.parte) if p.parte else "").strip())
         self.estado.setText(texto + conexiones)
         self.tamano.setText(formatear_tamano(p.total))
         bajado = sum(t[2] for t in p.trozos) if p.trozos else (
@@ -156,20 +158,20 @@ class DialogoProgreso(QDialog):
         self.velocidad.setText(formatear_velocidad(p.velocidad))
         self.restante.setText(formatear_tiempo(p.eta))
         if p.trozos:
-            self.reanudable.setText("Sí: si se corta, sigue por donde iba")
+            self.reanudable.setText(tr("Sí: si se corta, sigue por donde iba"))
         elif p.directo:
-            self.reanudable.setText("No: el servidor no permite pedir trozos")
+            self.reanudable.setText(tr("No: el servidor no permite pedir trozos"))
         else:
-            self.reanudable.setText("Sí (lo gestiona yt-dlp)")
+            self.reanudable.setText(tr("Sí (lo gestiona yt-dlp)"))
         self.barra.poner(p.trozos, p.total, porcentaje / 100)
         self._pintar_tabla(p.trozos)
 
     def mostrar_estado(self, estado: str) -> None:
         """Estado final o en espera (sin datos de progreso)."""
-        self.setWindowTitle(f"{ESTADOS[estado]} · {self.d.nombre}")
+        self.setWindowTitle(f"{tr(ESTADOS[estado])} · {self.d.nombre}")
         self.nombre.setText(self.d.nombre)
         if estado != "activa":
-            self.estado.setText(ESTADOS[estado] + (f": {self.d.mensaje}" if self.d.mensaje else ""))
+            self.estado.setText(tr(ESTADOS[estado]) + (f": {self.d.mensaje}" if self.d.mensaje else ""))
             self.velocidad.setText("—")
             self.restante.setText("—")
             if self.d.tamano:

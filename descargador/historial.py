@@ -13,18 +13,19 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
 from descargador.config import CARPETA_DATOS
+from descargador.idioma import N_
 
 ARCHIVO = CARPETA_DATOS / "descargas.json"
 
 # Estados posibles de una descarga y el texto que ve el usuario.
 ESTADOS = {
-    "en_cola": "En cola",
-    "activa": "Conectando…",
-    "completada": "Completado",
-    "error": "Error",
-    "cancelada": "Cancelada",
-    "detenida": "Detenida",       # estaba pendiente cuando se cerró el programa
-    "esperando": "Reintento…",    # falló y se reintentará sola dentro de un rato
+    "en_cola": N_("En cola"),
+    "activa": N_("Conectando…"),
+    "completada": N_("Completado"),
+    "error": N_("Error"),
+    "cancelada": N_("Cancelada"),
+    "detenida": N_("Detenida"),       # estaba pendiente cuando se cerró el programa
+    "esperando": N_("Reintento…"),    # falló y se reintentará sola dentro de un rato
 }
 # Las que se pueden volver a lanzar con "Reintentar".
 REINTENTABLES = {"error", "cancelada", "detenida", "esperando"}

@@ -38,6 +38,7 @@ from yt_dlp.utils import sanitize_filename
 from descargador.motor import segmentos as plan
 from descargador.motor.limitador import LIMITADOR
 from descargador.motor.segmentos import Segmento
+from descargador.idioma import tr
 
 # Algunos servidores rechazan a los programas que no se presentan como un navegador.
 CABECERAS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Descargador/1.0"}
@@ -299,7 +300,7 @@ class _DescargaSegmentada:
 
         self._detener()
         if self.destino.exists():
-            raise FileExistsError(f"Ya existe {self.destino.name}")
+            raise FileExistsError(tr("Ya existe {nombre}", nombre=self.destino.name))
         _parte(self.destino).replace(self.destino)   # ".part" -> nombre definitivo
         _estado(self.destino).unlink(missing_ok=True)
         with self.candado:
@@ -398,7 +399,7 @@ class _DescargaSegmentada:
                         # la cancelación responden enseguida.
                         bloque = respuesta.read1(LIMITADOR.bloque_recomendado(TAMANO_BLOQUE))
                         if not bloque:
-                            raise ConnectionError("el servidor cortó la conexión")
+                            raise ConnectionError(tr("el servidor cortó la conexión"))
                         # Permiso del limitador de velocidad (espera si vamos demasiado
                         # rápido). FUERA del candado: mientras esta conexión espera su
                         # turno, las demás deben poder seguir anotando lo suyo.
@@ -465,7 +466,8 @@ def _una_conexion(respuesta, carpeta: Path, al_progresar: CallbackArchivo,
                     ultimo_aviso, bytes_desde_aviso = ahora, 0
 
         if total and descargado < total:
-            raise ConnectionError(f"La conexión se cortó ({descargado} de {total} bytes)")
+            raise ConnectionError(tr("La conexión se cortó ({descargado} de {total} bytes)",
+                                     descargado=descargado, total=total))
     except BaseException:
         temporal.unlink(missing_ok=True)
         raise

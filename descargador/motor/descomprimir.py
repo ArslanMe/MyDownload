@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Callable
 
 from descargador.motor.capturador import _volumen
+from descargador.idioma import N_, tr
 
 # Extensiones de un archivo comprimido "normal" (de una pieza).
 EXTENSIONES = (".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz", ".tar.bz2", ".tar.xz", ".tbz2", ".txz")
@@ -41,15 +42,15 @@ SIN_VENTANA = 0x08000000 if sys.platform == "win32" else 0   # CREATE_NO_WINDOW
 # Lo que 7-Zip escribe cuando algo va mal -> lo que le decimos al usuario.
 _ERRORES = [
     (re.compile(r"Wrong password|Can not open encrypted archive", re.I),
-     "La contraseña no es correcta (o no está en tu lista de contraseñas)"),
+     N_("La contraseña no es correcta (o no está en tu lista de contraseñas)")),
     (re.compile(r"Missing volume|Unexpected end of archive|There are some data after the end", re.I),
-     "Faltan partes del archivo o alguna está incompleta"),
+     N_("Faltan partes del archivo o alguna está incompleta")),
     (re.compile(r"Data Error|CRC Failed|Headers Error", re.I),
-     "El archivo está dañado"),
+     N_("El archivo está dañado")),
     (re.compile(r"Can not open (the )?file as archive|is not supported archive", re.I),
-     "No es un archivo comprimido válido"),
+     N_("No es un archivo comprimido válido")),
     (re.compile(r"There is not enough space|No space left", re.I),
-     "No hay espacio suficiente en el disco"),
+     N_("No hay espacio suficiente en el disco")),
 ]
 
 
@@ -110,7 +111,7 @@ def partes_de(archivo: Path) -> tuple[Path, list[Path]]:
     """(la parte que hay que abrir, todas las partes) mirando qué hay en su carpeta."""
     clave = clave_de_grupo(archivo.name)
     if clave is None:
-        raise ErrorDescompresion("No es un archivo comprimido")
+        raise ErrorDescompresion(tr("No es un archivo comprimido"))
     partes = []
     for otro in archivo.parent.iterdir():
         otra_clave = clave_de_grupo(otro.name)
@@ -146,7 +147,7 @@ def buscar_7z() -> str | None:
 def _siete(*argumentos: str, tiempo: float | None = TIEMPO_LISTAR) -> tuple[int, str]:
     programa = buscar_7z()
     if programa is None:
-        raise ErrorDescompresion("No se encuentra 7-Zip para descomprimir")
+        raise ErrorDescompresion(tr("No se encuentra 7-Zip para descomprimir"))
     # stdin=DEVNULL: si 7-Zip quisiera preguntar algo (una contraseña), no se queda
     # esperando una respuesta que nunca llegará: recibe "nada" y falla.
     proceso = subprocess.run([programa, *argumentos], capture_output=True, text=True,
@@ -164,9 +165,10 @@ def _argumento_contrasena(contrasena: str | None) -> str:
 def _traducir_error(salida: str) -> str:
     for patron, mensaje in _ERRORES:
         if patron.search(salida):
-            return mensaje
+            return tr(mensaje)
     ultima = next((l.strip() for l in reversed(salida.splitlines()) if l.strip()), "")
-    return f"7-Zip no pudo descomprimirlo: {ultima}" if ultima else "7-Zip no pudo descomprimirlo"
+    return (tr("7-Zip no pudo descomprimirlo: {detalle}", detalle=ultima) if ultima
+            else tr("7-Zip no pudo descomprimirlo"))
 
 
 def _listar(archivo: Path, contrasena: str | None) -> tuple[bool, list[tuple[str, int, bool]]]:
@@ -211,7 +213,7 @@ def buscar_contrasena(archivo: Path, contrasenas: list[str]) -> str | None:
             if codigo == 0:
                 return otra
         break
-    raise ErrorDescompresion("La contraseña no es correcta (o no está en tu lista de contraseñas)")
+    raise ErrorDescompresion(tr("La contraseña no es correcta (o no está en tu lista de contraseñas)"))
 
 
 # --------------------------------------------------------------------------------------
@@ -250,7 +252,7 @@ def _extraer(archivo: Path, carpeta: Path, contrasena: str | None,
              al_progresar: Callable[[int], None] | None, cancelar: Callable[[], bool] | None) -> None:
     programa = buscar_7z()
     if programa is None:
-        raise ErrorDescompresion("No se encuentra 7-Zip para descomprimir")
+        raise ErrorDescompresion(tr("No se encuentra 7-Zip para descomprimir"))
     # x = con sus carpetas; -o = dónde; -y = sí a todo; -bsp1 = el progreso (" 45%") a la
     # salida normal; -bso0 = sin la lista de archivos; -bse1 = los errores también ahí.
     argumentos = [programa, "x", "-y", "-bsp1", "-bso0", "-bse1", f"-o{carpeta}",
@@ -265,7 +267,7 @@ def _extraer(archivo: Path, carpeta: Path, contrasena: str | None,
             salida += bloque
             if cancelar and cancelar():
                 proceso.kill()
-                raise InterruptedError("Descompresión cancelada")
+                raise InterruptedError(tr("Descompresión cancelada"))
             porcentajes = re.findall(rb"(\d{1,3})%", bloque)
             if porcentajes and al_progresar:
                 al_progresar(min(100, int(porcentajes[-1])))
@@ -294,7 +296,7 @@ def _colocar(temporal: Path, carpeta: Path, nombre: str, subcarpeta: bool) -> Pa
     """Mueve lo descomprimido desde la carpeta temporal a su sitio. Devuelve dónde quedó."""
     contenido = list(temporal.iterdir())
     if not contenido:
-        raise ErrorDescompresion("El archivo comprimido está vacío")
+        raise ErrorDescompresion(tr("El archivo comprimido está vacío"))
     if len(contenido) == 1:
         # Una sola cosa dentro: tal cual, sin meterla en otra carpeta con el mismo nombre.
         destino = _sin_repetir(carpeta / contenido[0].name)

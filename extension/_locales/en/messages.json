@@ -1,0 +1,74 @@
+{
+  "nombre": {
+    "message": "Descargador"
+  },
+  "descripcion": {
+    "message": "Sends links, videos and downloads to the Descargador program for Windows."
+  },
+  "menu_enlace": {
+    "message": "Download link with Descargador"
+  },
+  "menu_medio": {
+    "message": "Download with Descargador"
+  },
+  "menu_seleccion": {
+    "message": "Grab the selected links"
+  },
+  "menu_pagina": {
+    "message": "Grab the links on this page"
+  },
+  "menu_pagina_descargar": {
+    "message": "Download this page (video) with Descargador"
+  },
+  "no_hay_enlaces": {
+    "message": "There are no links to send."
+  },
+  "no_conecta": {
+    "message": "Could not connect to Descargador. Is it installed? Open it and try again."
+  },
+  "no_acepto": {
+    "message": "Descargador did not accept the links: $1"
+  },
+  "no_enviar": {
+    "message": "Could not send: $1"
+  },
+  "no_leer_pagina": {
+    "message": "The links on this page cannot be read: $1"
+  },
+  "no_descargable": {
+    "message": "This page cannot be downloaded."
+  },
+  "estado_comprobando": {
+    "message": "Checking…"
+  },
+  "estado_conectado": {
+    "message": "Connected to Descargador $1"
+  },
+  "estado_cerrado": {
+    "message": "Descargador is not open"
+  },
+  "abriendo": {
+    "message": "Opening Descargador…"
+  },
+  "boton_abrir": {
+    "message": "Open Descargador"
+  },
+  "boton_permiso": {
+    "message": "Allow reading pages"
+  },
+  "boton_descargar": {
+    "message": "Download this page (video)"
+  },
+  "boton_capturar": {
+    "message": "Grab the links on this page"
+  },
+  "interceptar": {
+    "message": "Send the browser's downloads to Descargador"
+  },
+  "interceptar_nota": {
+    "message": "Only if the program is open; otherwise the browser downloads them."
+  },
+  "nota_menu": {
+    "message": "Also with the right mouse button, on links, videos and images."
+  }
+}

@@ -44,6 +44,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
 from descargador import __version__
+from descargador.idioma import tr
 
 PUERTO = 9614
 MAX_CUERPO = 2 * 1024 * 1024     # 2 MB por petición: sobra para miles de enlaces
@@ -74,10 +75,10 @@ class Pedido:
 def leer_pedido(datos: object) -> Pedido:
     """Convierte el JSON recibido en un Pedido, comprobándolo todo. ValueError si no vale."""
     if not isinstance(datos, dict) or datos.get("accion") not in ACCIONES:
-        raise ValueError("Falta «accion» (descargar o capturar)")
+        raise ValueError(tr("Falta «accion» (descargar o capturar)"))
     crudos = datos.get("enlaces")
     if not isinstance(crudos, list) or not crudos:
-        raise ValueError("Falta la lista «enlaces»")
+        raise ValueError(tr("Falta la lista «enlaces»"))
     enlaces = []
     for crudo in crudos[:MAX_ENLACES]:
         if isinstance(crudo, str):
@@ -99,7 +100,7 @@ def leer_pedido(datos: object) -> Pedido:
         enlaces.append(EnlaceRecibido(url, texto("nombre", 255), referer,
                                       texto("cookies", MAX_COOKIES)))
     if not enlaces:
-        raise ValueError("Ningún enlace válido (solo se admiten http:// y https://)")
+        raise ValueError(tr("Ningún enlace válido (solo se admiten http:// y https://)"))
     titulo = datos.get("titulo")
     return Pedido(datos["accion"], enlaces, titulo.strip()[:255] if isinstance(titulo, str) else "")
 
@@ -187,7 +188,7 @@ class _Manejador(BaseHTTPRequestHandler):
         JSON: "¿puedo mandarte esto?". Solo decimos que sí a las extensiones."""
         origen = self._origen_permitido()
         if not origen:
-            self._responder(403, {"error": "Solo para la extensión del Descargador"})
+            self._responder(403, {"error": tr("Solo para la extensión del Descargador")})
             return
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", origen)
@@ -200,7 +201,7 @@ class _Manejador(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         origen = self._origen_permitido()
         if origen is None:
-            self._responder(403, {"error": "Solo para la extensión del Descargador"})
+            self._responder(403, {"error": tr("Solo para la extensión del Descargador")})
         elif self.path != "/estado":
             self._responder(404, {"error": "No existe"}, origen)
         else:
@@ -209,20 +210,20 @@ class _Manejador(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         origen = self._origen_permitido()
         if origen is None:
-            self._responder(403, {"error": "Solo para la extensión del Descargador"})
+            self._responder(403, {"error": tr("Solo para la extensión del Descargador")})
             return
         if self.path != "/enlaces":
             self._responder(404, {"error": "No existe"}, origen)
             return
         if self.headers.get_content_type() != "application/json":
-            self._responder(415, {"error": "Se esperaba JSON"}, origen)
+            self._responder(415, {"error": tr("Se esperaba JSON")}, origen)
             return
         try:
             longitud = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             longitud = -1
         if not 0 < longitud <= MAX_CUERPO:
-            self._responder(413, {"error": "Petición vacía o demasiado grande"}, origen)
+            self._responder(413, {"error": tr("Petición vacía o demasiado grande")}, origen)
             return
         try:
             pedido = leer_pedido(json.loads(self.rfile.read(longitud)))

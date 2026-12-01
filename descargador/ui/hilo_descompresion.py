@@ -4,6 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
 from descargador.motor.descomprimir import ErrorDescompresion, OpcionesDescompresion, descomprimir
+from descargador.idioma import tr
 
 
 class HiloDescompresion(QThread):
@@ -24,7 +25,7 @@ class HiloDescompresion(QThread):
             resultado = descomprimir(self.archivo, self.opciones,
                                      self.progreso.emit, lambda: self._cancelar)
         except InterruptedError:
-            self.fallido.emit("Cancelada")
+            self.fallido.emit(tr("Cancelada"))
         except (ErrorDescompresion, OSError) as error:
             self.fallido.emit(str(error))
         except Exception as error:  # noqa: BLE001 - cualquier fallo debe verse en la tabla

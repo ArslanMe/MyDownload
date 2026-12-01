@@ -23,6 +23,7 @@ from yt_dlp.extractor import gen_extractor_classes
 
 from descargador.motor import archivo, huellas
 from descargador.motor.limitador import LIMITADOR
+from descargador.idioma import N_, tr
 
 
 @dataclass
@@ -78,12 +79,12 @@ def _video(altura: int) -> str:
 # La lista que verá el usuario, en este orden. Para añadir una opción basta con
 # añadir una línea aquí: la interfaz la mostrará sola.
 FORMATOS = [
-    Formato("mejor", "Mejor calidad", "bv*+ba/b"),
-    Formato("1080p", "Vídeo 1080p", _video(1080)),
-    Formato("720p", "Vídeo 720p", _video(720)),
-    Formato("480p", "Vídeo 480p", _video(480)),
-    Formato("360p", "Vídeo 360p", _video(360)),
-    Formato("mp3", "Solo audio (MP3)", "ba/b", solo_audio=True),
+    Formato("mejor", N_("Mejor calidad"), "bv*+ba/b"),
+    Formato("1080p", N_("Vídeo 1080p"), _video(1080)),
+    Formato("720p", N_("Vídeo 720p"), _video(720)),
+    Formato("480p", N_("Vídeo 480p"), _video(480)),
+    Formato("360p", N_("Vídeo 360p"), _video(360)),
+    Formato("mp3", N_("Solo audio (MP3)"), "ba/b", solo_audio=True),
 ]
 FORMATO_POR_DEFECTO = "720p"  # lo que hacía prueba_motor.py
 
@@ -103,7 +104,7 @@ class OpcionesVideo:
 OPCIONES_VIDEO = OpcionesVideo()
 
 # Navegadores de los que yt-dlp sabe leer las cookies. Clave para yt-dlp -> texto visible.
-NAVEGADORES = {"": "Ninguno", "firefox": "Firefox", "chrome": "Chrome", "edge": "Edge",
+NAVEGADORES = {"": N_("Ninguno"), "firefox": "Firefox", "chrome": "Chrome", "edge": "Edge",
                "brave": "Brave", "opera": "Opera", "vivaldi": "Vivaldi"}
 
 
@@ -208,13 +209,13 @@ def descargar(url: str, carpeta: Path, formato: Formato,
     except Exception as error:
         if "Unsupported URL" in str(error):
             # Mensaje de yt-dlp poco claro para el usuario: lo traducimos.
-            raise ValueError("Es una página web sin vídeo. Para ver los archivos que contiene, "
-                             "usa la pestaña «Capturador de enlaces»") from error
+            raise ValueError(tr("Es una página web sin vídeo. Para ver los archivos que contiene, "
+                                "usa la pestaña «Capturador de enlaces»")) from error
         raise
     return _verificar(ruta, huella_esperada, avisar)
 
 
-NO_COINCIDE = "La suma de comprobación no coincide"
+NO_COINCIDE = N_("La suma de comprobación no coincide")
 
 
 def _verificar(ruta: Path | None, esperada: str, avisar: CallbackProgreso) -> Path | None:
@@ -232,7 +233,8 @@ def _verificar(ruta: Path | None, esperada: str, avisar: CallbackProgreso) -> Pa
                         None, directo=True))
 
     if not huellas.coincide(ruta, esperada, progreso):
-        raise ValueError(f"{NO_COINCIDE}: el archivo puede estar dañado o no ser el publicado")
+        raise ValueError(tr("{no_coincide}: el archivo puede estar dañado o no ser el publicado",
+                            no_coincide=tr(NO_COINCIDE)))
     return ruta
 
 
@@ -243,7 +245,9 @@ def _verificar(ruta: Path | None, esperada: str, avisar: CallbackProgreso) -> Pa
 _DEFINITIVOS = re.compile(
     r"(?i)HTTP Error 4(?!08|29)\d\d|página web sin vídeo|Unsupported URL|Video unavailable"
     r"|suma de comprobación no coincide"
-    r"|Private video|video is private|has been removed|no longer available|Ya existe")
+    r"|Private video|video is private|has been removed|no longer available|Ya existe"
+    # Los mismos mensajes nuestros, con el programa en inglés (ver recursos/idiomas/en.json).
+    r"|web page with no video|checksum does not match|already exists")
 
 
 def es_error_definitivo(mensaje: str) -> bool:
@@ -319,7 +323,8 @@ def listar_formatos(url: str) -> tuple[str, list[FormatoDisponible]]:
                             if c and c != "none")
         formatos.append(FormatoDisponible(
             id=str(f["format_id"]),
-            tipo="Vídeo + audio" if video and audio else ("Solo vídeo" if video else "Solo audio"),
+            # Claves en español (formato_elegido las compara); el diálogo las traduce.
+            tipo=N_("Vídeo + audio") if video and audio else (N_("Solo vídeo") if video else N_("Solo audio")),
             altura=f.get("height") or 0 if video else 0,
             fps=f.get("fps"),
             codecs=codecs,
@@ -339,10 +344,11 @@ def formato_elegido(f: FormatoDisponible) -> Formato:
     M4A para que el MP4 resultante sea compatible con cualquier reproductor)."""
     if f.tipo == "Solo vídeo":
         selector = f"{f.id}+bestaudio[ext=m4a]/{f.id}+bestaudio"
-        nombre = f"{f.resolucion} {f.codecs} (+ mejor audio)"
+        nombre = tr("{resolucion} {codecs} (+ mejor audio)", resolucion=f.resolucion, codecs=f.codecs)
     else:
         selector = f.id
-        nombre = f"{f.resolucion} {f.codecs}" if f.altura else f"Audio {f.codecs} ({f.contenedor})"
+        nombre = (f"{f.resolucion} {f.codecs}" if f.altura
+                  else tr("Audio {codecs} ({contenedor})", codecs=f.codecs, contenedor=f.contenedor))
     return Formato("propio_audio" if f.tipo == "Solo audio" else "propio_video",
                    nombre.strip(), selector)
 
@@ -503,9 +509,9 @@ def _traducir(d: dict) -> Progreso | None:
     # (por eso la barra llegaría al 100 % dos veces). Lo indicamos con "parte".
     # Un formato sin vídeo tiene vcodec == "none"; uno sin audio, acodec == "none".
     if info.get("vcodec") == "none":
-        parte = "audio"
+        parte = N_("audio")
     elif info.get("acodec") == "none":
-        parte = "vídeo"
+        parte = N_("vídeo")
     else:
         parte = ""
 

@@ -11,6 +11,7 @@ import hashlib
 import re
 from pathlib import Path
 from typing import Callable
+from descargador.idioma import tr
 
 BLOQUE = 1024 * 1024    # leemos de 1 MB en 1 MB: un archivo de 10 GB no cabe en memoria
 
@@ -32,7 +33,7 @@ def calcular(ruta: Path, algoritmo: str = "sha256",
     with open(ruta, "rb") as archivo:
         while bloque := archivo.read(BLOQUE):
             if cancelar and cancelar():
-                raise InterruptedError("Cálculo cancelado")
+                raise InterruptedError(tr("Cálculo cancelado"))
             calculador.update(bloque)
             leido += len(bloque)
             if al_progresar:
@@ -58,5 +59,5 @@ def coincide(ruta: Path, esperada: str, al_progresar=None, cancelar=None) -> boo
     esperada = limpiar(esperada)
     algoritmo = algoritmo_por_longitud(esperada)
     if algoritmo is None:
-        raise ValueError("Eso no parece una suma de comprobación (MD5, SHA-1, SHA-256 o SHA-512)")
+        raise ValueError(tr("Eso no parece una suma de comprobación (MD5, SHA-1, SHA-256 o SHA-512)"))
     return calcular(ruta, algoritmo, al_progresar, cancelar) == esperada

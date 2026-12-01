@@ -17,14 +17,17 @@ from urllib.parse import unquote, urlparse
 from descargador.historial import Descarga
 from descargador.motor.capturador import TIPO_DE_EXTENSION
 from descargador.motor.descarga import es_sitio_de_video
+from descargador.idioma import N_
 
 # Categorías especiales (por estado). Las claves son internas; los textos, lo que se ve.
 TODAS, SIN_TERMINAR, TERMINADAS = "todas", "sin_terminar", "terminadas"
-POR_ESTADO = {TODAS: "Todas las descargas", SIN_TERMINAR: "Sin terminar",
-              TERMINADAS: "Terminadas"}
+POR_ESTADO = {TODAS: N_("Todas las descargas"), SIN_TERMINAR: N_("Sin terminar"),
+              TERMINADAS: N_("Terminadas")}
 
 # Categorías por tipo, en el orden en que se muestran.
-POR_TIPO = ["Vídeo", "Música", "Documentos", "Programas", "Comprimidos", "Imágenes", "Otros"]
+# (Son claves internas Y el texto que se ve: N_ las marca para traducirlas al mostrarlas.)
+POR_TIPO = [N_("Vídeo"), N_("Música"), N_("Documentos"), N_("Programas"), N_("Comprimidos"),
+            N_("Imágenes"), N_("Otros")]
 
 # Tipo de archivo del capturador -> categoría de la lista.
 _DE_TIPO = {"Vídeo": "Vídeo", "Audio": "Música", "Documento": "Documentos",

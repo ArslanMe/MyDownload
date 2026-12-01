@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from descargador import __version__, actualizacion_programa, instalacion
 from descargador.actualizacion_programa import VersionNueva
 from descargador.motor.capturador import formatear_tamano
+from descargador.idioma import tr
 
 
 class HiloBuscarVersion(QThread):
@@ -76,29 +77,29 @@ class DialogoVersionNueva(QDialog):
         super().__init__(padre)
         self.nueva = nueva
         self.hilo: HiloDescargarVersion | None = None
-        self.setWindowTitle("Versión nueva del Descargador")
+        self.setWindowTitle(tr("Versión nueva del Descargador"))
 
-        titulo = QLabel(f"<b>Hay una versión nueva: {nueva.version}</b> (tienes la {__version__})")
+        titulo = QLabel(tr('<b>Hay una versión nueva: {version}</b> (tienes la {actual})', version=nueva.version, actual=__version__))
         notas = QTextBrowser()
         # Las notas de una Release están en Markdown (**negrita**, listas con -...):
         # QTextBrowser sabe mostrarlo con formato.
-        notas.setMarkdown(nueva.notas or "_Sin notas._")
+        notas.setMarkdown(nueva.notas or tr("_Sin notas._"))
         notas.setOpenExternalLinks(True)
         self.barra = QProgressBar()
         self.barra.setVisible(False)
         self.aviso = QLabel()
         self.aviso.setWordWrap(True)
         if not se_puede_actualizar:
-            self.aviso.setText("Estás usando el programa desde el código fuente: actualízalo con "
-                               "«git pull». (La actualización automática es para el .exe.)")
+            self.aviso.setText(tr("Estás usando el programa desde el código fuente: actualízalo con "
+                               "«git pull». (La actualización automática es para el .exe.)"))
 
-        self.boton_actualizar = QPushButton(f"Actualizar ahora ({formatear_tamano(nueva.tamano)})")
+        self.boton_actualizar = QPushButton(tr('Actualizar ahora ({tamano})', tamano=formatear_tamano(nueva.tamano)))
         self.boton_actualizar.setEnabled(se_puede_actualizar)
         self.boton_actualizar.setDefault(True)
         self.boton_actualizar.clicked.connect(self._actualizar)
-        en_github = QPushButton("Ver en GitHub")
+        en_github = QPushButton(tr("Ver en GitHub"))
         en_github.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(nueva.url_pagina)))
-        self.boton_cerrar = QPushButton("Más tarde")
+        self.boton_cerrar = QPushButton(tr("Más tarde"))
         self.boton_cerrar.clicked.connect(self.reject)
 
         botones = QHBoxLayout()
@@ -108,7 +109,7 @@ class DialogoVersionNueva(QDialog):
         botones.addWidget(self.boton_cerrar)
         disposicion = QVBoxLayout(self)
         disposicion.addWidget(titulo)
-        disposicion.addWidget(QLabel("Novedades:"))
+        disposicion.addWidget(QLabel(tr("Novedades:")))
         disposicion.addWidget(notas)
         disposicion.addWidget(self.barra)
         disposicion.addWidget(self.aviso)
@@ -117,9 +118,9 @@ class DialogoVersionNueva(QDialog):
 
     def _actualizar(self) -> None:
         self.boton_actualizar.setEnabled(False)
-        self.boton_cerrar.setText("Cancelar")
+        self.boton_cerrar.setText(tr("Cancelar"))
         self.barra.setVisible(True)
-        self.aviso.setText("Descargando la versión nueva…")
+        self.aviso.setText(tr("Descargando la versión nueva…"))
         self.hilo = HiloDescargarVersion(self.nueva)
         self.hilo.progreso.connect(self._al_progresar)
         self.hilo.preparada.connect(self._al_preparar)
@@ -129,18 +130,20 @@ class DialogoVersionNueva(QDialog):
     def _al_progresar(self, bajado: int, total: int) -> None:
         self.barra.setRange(0, 100)
         self.barra.setValue(int(bajado * 100 / total) if total else 0)
-        self.aviso.setText(f"Descargando la versión nueva… {formatear_tamano(bajado)} "
-                           f"de {formatear_tamano(total)}")
+        self.aviso.setText(tr('Descargando la versión nueva… {tamano} de '
+                              '{total}',
+                              tamano=formatear_tamano(bajado),
+                              total=formatear_tamano(total)))
 
     def _al_preparar(self, carpeta: str) -> None:
-        self.aviso.setText("Lista. El Descargador se cerrará, se actualizará y se volverá a abrir.")
+        self.aviso.setText(tr("Lista. El Descargador se cerrará, se actualizará y se volverá a abrir."))
         self.lista.emit(carpeta)
 
     def _al_fallar(self, mensaje: str) -> None:
         self.barra.setVisible(False)
-        self.aviso.setText(f"No se pudo actualizar: {mensaje}")
+        self.aviso.setText(tr('No se pudo actualizar: {mensaje}', mensaje=mensaje))
         self.boton_actualizar.setEnabled(True)
-        self.boton_cerrar.setText("Más tarde")
+        self.boton_cerrar.setText(tr("Más tarde"))
 
     def reject(self) -> None:
         """Cerrar o "Cancelar" mientras se descarga: paramos la descarga."""

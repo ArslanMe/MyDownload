@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from descargador.motor import huellas
 from descargador.ui import tema
+from descargador.idioma import tr
 
 
 class HiloHuella(QThread):
@@ -58,7 +59,7 @@ class HiloHuella(QThread):
 class DialogoHuella(QDialog):
     def __init__(self, ruta: Path, esperada: str = "", padre=None) -> None:
         super().__init__(padre)
-        self.setWindowTitle(f"Comprobar suma · {ruta.name}")
+        self.setWindowTitle(tr('Comprobar suma · {nombre}', nombre=ruta.name))
         self.ruta = ruta
         self.hilo: HiloHuella | None = None
         self.calculadas: dict[str, str] = {}    # algoritmo -> huella (no recalcular)
@@ -71,12 +72,12 @@ class DialogoHuella(QDialog):
         # Letra de ancho fijo (como en un terminal): las huellas se comparan mejor a ojo.
         monoespaciada = QFontDatabase.systemFont(QFontDatabase.FixedFont)
         self.calculada.setFont(monoespaciada)
-        copiar = QPushButton("Copiar")
+        copiar = QPushButton(tr("Copiar"))
         copiar.clicked.connect(lambda: QApplication.clipboard().setText(self.calculada.text()))
         self.barra = QProgressBar()
         self.esperada = QLineEdit(esperada)
         self.esperada.setFont(monoespaciada)
-        self.esperada.setPlaceholderText("Pega aquí la suma que publica la web (MD5, SHA-1, SHA-256 o SHA-512)")
+        self.esperada.setPlaceholderText(tr("Pega aquí la suma que publica la web (MD5, SHA-1, SHA-256 o SHA-512)"))
         self.esperada.setClearButtonEnabled(True)
         self.resultado = QLabel()
         self.resultado.setWordWrap(True)
@@ -85,12 +86,12 @@ class DialogoHuella(QDialog):
         fila.addWidget(self.calculada)
         fila.addWidget(copiar)
         formulario = QFormLayout()
-        formulario.addRow("Archivo:", QLabel(str(ruta)))
-        formulario.addRow("Algoritmo:", self.algoritmo)
-        formulario.addRow("Calculada:", fila)
+        formulario.addRow(tr("Archivo:"), QLabel(str(ruta)))
+        formulario.addRow(tr("Algoritmo:"), self.algoritmo)
+        formulario.addRow(tr("Calculada:"), fila)
         formulario.addRow("", self.barra)
-        formulario.addRow("Publicada:", self.esperada)
-        cerrar = QPushButton("Cerrar")
+        formulario.addRow(tr("Publicada:"), self.esperada)
+        cerrar = QPushButton(tr("Cerrar"))
         cerrar.clicked.connect(self.reject)
         disposicion = QVBoxLayout(self)
         disposicion.addLayout(formulario)
@@ -120,12 +121,12 @@ class DialogoHuella(QDialog):
         if self.hilo is not None:
             self.hilo.cancelar()
             self.hilo.wait()
-        self.calculada.setText("Calculando…")
+        self.calculada.setText(tr("Calculando…"))
         self.barra.setVisible(True)
         self.hilo = HiloHuella(self.ruta, algoritmo)
         self.hilo.progreso.connect(lambda l, t: self.barra.setValue(int(l * 100 / t) if t else 100))
         self.hilo.listo.connect(self._al_calcular)
-        self.hilo.fallido.connect(lambda e: self.calculada.setText(f"Error: {e}"))
+        self.hilo.fallido.connect(lambda e: self.calculada.setText(tr('Error: {error}', error=e)))
         self.hilo.start()
 
     def _al_calcular(self, algoritmo: str, resultado: str) -> None:
@@ -143,10 +144,10 @@ class DialogoHuella(QDialog):
             return
         verde, rojo = ("#81c784", "#ef9a9a") if tema.es_oscuro() else ("#2e7d32", "#c62828")
         if esperada == calculada:
-            texto, color = "✓ Coincide: el archivo es exactamente el publicado.", verde
+            texto, color = tr("✓ Coincide: el archivo es exactamente el publicado."), verde
         else:
-            texto, color = ("✗ NO coincide: el archivo está dañado o no es el que se publicó. "
-                            "No lo abras; vuelve a descargarlo de la web oficial."), rojo
+            texto, color = tr("✗ NO coincide: el archivo está dañado o no es el que se publicó. "
+                              "No lo abras; vuelve a descargarlo de la web oficial."), rojo
         paleta = self.resultado.palette()
         paleta.setColor(QPalette.WindowText, QColor(color))
         self.resultado.setPalette(paleta)

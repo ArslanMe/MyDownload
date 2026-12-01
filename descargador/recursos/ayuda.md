@@ -30,6 +30,10 @@ Con **Opciones → Apariencia → Iniciar con Windows** (o la casilla del instal
 
 Si el Descargador ya está abierto (por ejemplo, escondido en la bandeja) y lo vuelves a abrir desde el menú Inicio, no se abre otra copia: aparece la ventana de la que ya estaba. Dos copias a la vez se pisarían la lista de descargas.
 
+### Idioma
+
+**Opciones → Apariencia → Idioma**: español, inglés (*English*) o **Automático** (español si Windows está en español; si no, inglés). El cambio se aplica la próxima vez que abres el programa.
+
 ## Descargar vídeos
 
 Pega el enlace de un vídeo de YouTube, Vimeo, TikTok, X, Instagram, Twitch… y el programa lo baja con **yt-dlp**.

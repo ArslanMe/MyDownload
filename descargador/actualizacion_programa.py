@@ -32,6 +32,7 @@ from urllib.request import Request, urlopen
 
 from descargador import __version__
 from descargador.config import CARPETA_DATOS
+from descargador.idioma import tr
 
 REPOSITORIO = "ArslanMe/MyDownload"
 API_ULTIMA = f"https://api.github.com/repos/{REPOSITORIO}/releases/latest"
@@ -109,16 +110,16 @@ def descargar(nueva: VersionNueva, al_progresar: Callable[[int, int], None] | No
             total = int(respuesta.headers.get("Content-Length") or nueva.tamano or 0)
             while bloque := respuesta.read(256 * 1024):
                 if cancelar and cancelar():
-                    raise InterruptedError("Actualización cancelada")
+                    raise InterruptedError(tr("Actualización cancelada"))
                 f.write(bloque)
                 huella.update(bloque)
                 bajado += len(bloque)
                 if al_progresar:
                     al_progresar(bajado, total)
         if nueva.huella and huella.hexdigest() != nueva.huella:
-            raise ValueError("El archivo descargado no coincide con el publicado (huella SHA-256)")
+            raise ValueError(tr("El archivo descargado no coincide con el publicado (huella SHA-256)"))
         if nueva.tamano and bajado != nueva.tamano:
-            raise ValueError("La descarga de la actualización está incompleta")
+            raise ValueError(tr("La descarga de la actualización está incompleta"))
     except BaseException:
         temporal.unlink(missing_ok=True)
         raise
@@ -143,11 +144,11 @@ def preparar(zip_: Path) -> Path:
             # resolve() convierte "a/../../b" en la ruta real a la que apunta.
             ruta = (carpeta / nombre).resolve()
             if raiz != ruta and raiz not in ruta.parents:
-                raise ValueError(f"El .zip contiene una ruta no permitida: {nombre}")
+                raise ValueError(tr("El .zip contiene una ruta no permitida: {nombre}", nombre=nombre))
         z.extractall(carpeta)
     exes = list(carpeta.rglob(NOMBRE_EXE))
     if len(exes) != 1:
-        raise ValueError(f"El .zip no contiene {NOMBRE_EXE}")
+        raise ValueError(tr("El .zip no contiene {exe}", exe=NOMBRE_EXE))
     return exes[0].parent
 
 
@@ -222,7 +223,7 @@ def _lanzar_script(nombre: str, codigo: str, propios: list[str], exe: Path | Non
     """Todo lo que PowerShell escriba (también sus errores, si ni siquiera llega a arrancar
     el script) va a "<nombre>.salida.txt", junto al registro."""
     if sys.platform != "win32":
-        raise OSError("La actualización automática solo funciona en Windows")
+        raise OSError(tr("La actualización automática solo funciona en Windows"))
     CARPETA.mkdir(parents=True, exist_ok=True)
     script = CARPETA / f"{nombre}.ps1"
     script.write_text(codigo, encoding="utf-8-sig")   # PowerShell prefiere UTF-8 con BOM

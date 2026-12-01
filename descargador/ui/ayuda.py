@@ -26,8 +26,17 @@ from PySide6.QtWidgets import (
     QTextBrowser,
     QVBoxLayout,
 )
+from descargador import idioma
+from descargador.idioma import tr
 
-ARCHIVO_AYUDA = Path(__file__).resolve().parent.parent / "recursos" / "ayuda.md"
+RECURSOS = Path(__file__).resolve().parent.parent / "recursos"
+ARCHIVO_AYUDA = RECURSOS / "ayuda.md"          # la ayuda en español (la original)
+
+
+def archivo_de_ayuda(codigo: str | None = None) -> Path:
+    """La ayuda en el idioma elegido: ayuda.md (español) o ayuda.en.md (inglés)."""
+    codigo = codigo or idioma.actual
+    return ARCHIVO_AYUDA if codigo == "es" else RECURSOS / f"ayuda.{codigo}.md"
 
 
 def leer_secciones(texto: str) -> list[tuple[str, str]]:
@@ -61,23 +70,23 @@ class DialogoAyuda(QDialog):
     def __init__(self, padre=None, seccion_inicial: str | None = None) -> None:
         super().__init__(padre)
         self.setWindowFlag(Qt.Window, True)     # ventana normal: se puede dejar abierta
-        self.setWindowTitle("Ayuda del Descargador")
+        self.setWindowTitle(tr("Ayuda del Descargador"))
 
         try:
-            texto = ARCHIVO_AYUDA.read_text(encoding="utf-8")
+            texto = archivo_de_ayuda().read_text(encoding="utf-8")
         except OSError:
-            texto = "## Ayuda no disponible\nNo se encontró el archivo de ayuda."
+            texto = tr("## Ayuda no disponible\nNo se encontró el archivo de ayuda.")
         self.secciones = leer_secciones(texto)
 
         self.buscador = QLineEdit()
-        self.buscador.setPlaceholderText("Buscar en la ayuda… (por ejemplo: subtítulos, apagar, bot)")
+        self.buscador.setPlaceholderText(tr("Buscar en la ayuda… (por ejemplo: subtítulos, apagar, bot)"))
         self.buscador.setClearButtonEnabled(True)
         self.indice = QListWidget()
         for titulo, _ in self.secciones:
             self.indice.addItem(QListWidgetItem(titulo))
         self.contenido = QTextBrowser()
         self.contenido.setOpenExternalLinks(True)
-        self.sin_resultados = QLabel("Ninguna sección contiene ese texto.")
+        self.sin_resultados = QLabel(tr("Ninguna sección contiene ese texto."))
         self.sin_resultados.setVisible(False)
 
         divisor = QSplitter(Qt.Horizontal)

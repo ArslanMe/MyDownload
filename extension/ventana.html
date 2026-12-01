@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html>
 <head>
   <meta charset="utf-8">
   <title>Descargador</title>
@@ -25,19 +25,19 @@
   </style>
 </head>
 <body>
-  <header><img src="iconos/48.png" alt="">Descargador</header>
+  <header><img src="iconos/48.png" alt=""><span data-i18n="nombre"></span></header>
   <main>
-    <div id="estado"><span id="punto"></span><span id="texto">Comprobando…</span></div>
-    <button id="abrir" hidden>Abrir el Descargador</button>
-    <button id="permiso" hidden>Dar permiso para leer las páginas</button>
-    <button id="descargar" class="principal">Descargar esta página (vídeo)</button>
-    <button id="capturar">Capturar los enlaces de esta página</button>
+    <div id="estado"><span id="punto"></span><span id="texto" data-i18n="estado_comprobando"></span></div>
+    <button id="abrir" hidden data-i18n="boton_abrir"></button>
+    <button id="permiso" hidden data-i18n="boton_permiso"></button>
+    <button id="descargar" class="principal" data-i18n="boton_descargar"></button>
+    <button id="capturar" data-i18n="boton_capturar"></button>
     <label>
       <input type="checkbox" id="interceptar">
-      <span>Enviar al Descargador las descargas del navegador
-        <p class="nota">Solo si el programa está abierto; si no, las baja el navegador.</p></span>
+      <span><span data-i18n="interceptar"></span>
+        <p class="nota" data-i18n="interceptar_nota"></p></span>
     </label>
-    <p class="nota">También en el botón derecho, sobre enlaces, vídeos e imágenes.</p>
+    <p class="nota" data-i18n="nota_menu"></p>
   </main>
   <script src="ventana.js"></script>
 </body>
