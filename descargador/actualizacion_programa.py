@@ -138,12 +138,14 @@ def preparar(zip_: Path) -> Path:
 # carpetas: /E copia subcarpetas, /R:5 /W:1 reintenta 5 veces esperando 1 s (por si algún
 # archivo tarda en liberarse). No usamos /MIR, que BORRARÍA lo que no esté en la
 # versión nueva: si el usuario guardó algo suyo en la carpeta del programa, se respeta.
+# /IS e /IT: copiar SIEMPRE, aunque el archivo parezca el mismo. Sin ellos, robocopy se
+# salta los que tienen igual tamaño y fecha, y un .exe nuevo podría quedarse sin copiar.
 # robocopy devuelve códigos 0-7 cuando todo va bien y 8 o más si algo falla.
 SCRIPT = r"""param([int]$Proceso, [string]$Origen, [string]$Destino, [string]$Registro, [string]$Exe = "")
 Start-Transcript -Path $Registro -Force | Out-Null
 try { Wait-Process -Id $Proceso -Timeout 120 -ErrorAction Stop } catch { }
 Start-Sleep -Seconds 1
-robocopy $Origen $Destino /E /R:5 /W:1 /NFL /NDL /NP
+robocopy $Origen $Destino /E /IS /IT /R:5 /W:1 /NFL /NDL /NP
 $codigo = $LASTEXITCODE
 if ($codigo -lt 8) {
     Write-Output "Actualizado"
