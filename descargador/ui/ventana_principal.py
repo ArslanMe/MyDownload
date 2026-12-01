@@ -75,7 +75,9 @@ from descargador.ui.bandeja import Bandeja
 from descargador.ui.capturador import PanelCapturador
 from descargador.ui.hilo_actualizacion import HiloActualizacion
 from descargador.ui.hilo_analisis import HiloAnalisis
+from descargador.ui.acerca import DialogoAcercaDe
 from descargador.ui.actualizacion import DialogoVersionNueva, HiloBuscarVersion
+from descargador.ui.ayuda import DialogoAyuda
 from descargador.ui.formatos import DialogoFormatos, HiloFormatos
 from descargador.ui.progreso import DialogoProgreso
 from descargador.ui.hilo_descarga import HiloDescarga
@@ -213,6 +215,7 @@ class VentanaPrincipal(QMainWindow):
         self.hilo_version: HiloBuscarVersion | None = None
         self.version_nueva = None
         self.busqueda_manual = False
+        self.ventana_ayuda = None
         self.bandeja: Bandeja | None = None   # se crea al final, si Windows tiene bandeja
 
         # Pausar la cola: lo que espera no arranca, y lo que estaba en marcha se detiene
@@ -484,7 +487,22 @@ class VentanaPrincipal(QMainWindow):
         menu = self.menuBar().addMenu("&Herramientas")
         menu.addAction(self.accion_opciones)
         menu = self.menuBar().addMenu("A&yuda")
-        menu.addAction("Buscar actualizaciones…", lambda: self.buscar_version(silencioso=False))
+        self.accion_ayuda = QAction(icono(QStyle.SP_DialogHelpButton), "Ayuda del Descargador", self)
+        # QKeySequence.HelpContents es la tecla de ayuda estándar del sistema: F1 en Windows.
+        self.accion_ayuda.setShortcut(QKeySequence.HelpContents)
+        self.accion_ayuda.triggered.connect(self.abrir_ayuda)
+        menu.addAction(self.accion_ayuda)
+        menu.addSeparator()
+        menu.addAction("Buscar actualizaciones ahora…", lambda: self.buscar_version(silencioso=False))
+        # Casilla dentro del menú (checkable): la misma preferencia que en Opciones.
+        self.accion_buscar_al_iniciar = QAction("Buscar actualizaciones al iniciar", self)
+        self.accion_buscar_al_iniciar.setCheckable(True)
+        self.accion_buscar_al_iniciar.setChecked(
+            self.ajustes.value(AJUSTE_BUSCAR_VERSIONES, True, type=bool))
+        self.accion_buscar_al_iniciar.toggled.connect(
+            lambda activo: self.ajustes.setValue(AJUSTE_BUSCAR_VERSIONES, activo))
+        menu.addAction(self.accion_buscar_al_iniciar)
+        menu.addSeparator()
         menu.addAction("Acerca del Descargador", self.acerca_de)
 
         # Barra de herramientas: solo lo de uso frecuente, para que quepa entera.
@@ -910,6 +928,7 @@ class VentanaPrincipal(QMainWindow):
         self.ajustes.setValue(AJUSTE_INCRUSTAR, nuevos.incrustar)
         self.ajustes.setValue(AJUSTE_CARATULA, nuevos.caratula)
         self.ajustes.setValue(AJUSTE_BUSCAR_VERSIONES, nuevos.buscar_versiones)
+        self.accion_buscar_al_iniciar.setChecked(nuevos.buscar_versiones)   # menú Ayuda al día
         self._aplicar_opciones_video()
 
     def _aplicar_opciones_video(self) -> None:
@@ -1550,13 +1569,16 @@ class VentanaPrincipal(QMainWindow):
         self.salir()
 
     def acerca_de(self) -> None:
-        QMessageBox.about(
-            self, "Acerca del Descargador",
-            f"<b>Descargador {__version__}</b><br>"
-            f"Gestor de descargas para Windows.<br><br>"
-            f"yt-dlp {self.etiqueta_version.text().removeprefix('yt-dlp ')}<br>"
-            f'<a href="https://github.com/{actualizacion_programa.REPOSITORIO}">'
-            f"github.com/{actualizacion_programa.REPOSITORIO}</a>")
+        version_yt_dlp = self.etiqueta_version.text().removeprefix("yt-dlp ").split(" ")[0]
+        DialogoAcercaDe(version_yt_dlp, self).exec()
+
+    def abrir_ayuda(self, seccion: str | None = None) -> None:
+        """Una sola ventana de ayuda: si ya está abierta, la traemos al frente."""
+        if self.ventana_ayuda is None:
+            self.ventana_ayuda = DialogoAyuda(self, seccion)
+        self.ventana_ayuda.show()
+        self.ventana_ayuda.raise_()
+        self.ventana_ayuda.activateWindow()
 
     def _poner_estado(self, id_descarga: int, texto: str) -> None:
         """Texto temporal ("Cancelando…") que no cambia el estado guardado."""

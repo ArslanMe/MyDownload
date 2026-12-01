@@ -1,0 +1,189 @@
+# Ayuda del Descargador
+
+## Primeros pasos
+
+El Descargador baja **vídeos** (de YouTube y de más de 1800 webs) y **cualquier archivo** que tenga un enlace directo: programas (`.exe`, `.msi`), documentos (`.pdf`), comprimidos (`.zip`, `.rar`), imágenes…
+
+1. Copia el enlace en el navegador.
+2. Pégalo en el campo de arriba de la pestaña **Descargas**.
+3. Elige la **calidad** en el desplegable (solo afecta a los vídeos).
+4. Pulsa **Descargar** (o Enter).
+
+La descarga aparece en la lista con su progreso. Cuando termina, **haz doble clic** en ella para abrir el archivo.
+
+Por defecto todo se guarda en `Descargas\Descargador`. Para cambiarlo: **Archivo → Cambiar carpeta…**.
+
+## Descargar vídeos
+
+Pega el enlace de un vídeo de YouTube, Vimeo, TikTok, X, Instagram, Twitch… y el programa lo baja con **yt-dlp**.
+
+**Calidad** (desplegable junto al botón Descargar):
+
+- **Mejor calidad**: la máxima disponible (puede ser 4K).
+- **Vídeo 1080p / 720p / 480p / 360p**: como mucho esa resolución, en MP4.
+- **Solo audio (MP3)**: solo el sonido, convertido a MP3.
+
+**Formatos…**: si quieres un formato concreto, pega el enlace y pulsa **Formatos…**. Verás la lista completa (resolución, códec, tamaño) y podrás elegir uno. Los formatos *Solo vídeo* no traen sonido: el programa les añade el mejor audio automáticamente.
+
+Si el enlace es de un vídeo que está dentro de una lista (`watch?v=…&list=…`), el programa pregunta si quieres **solo ese vídeo** o **toda la lista**.
+
+## Listas y canales
+
+Pega el enlace de una lista o de un canal de YouTube. El programa lee el índice (sin descargar nada todavía), te dice cuántos vídeos tiene y, si aceptas, añade **cada vídeo como una descarga propia**, en una subcarpeta con el nombre de la lista.
+
+Los vídeos privados o borrados de la lista se saltan solos.
+
+## Subtítulos, carátula y cookies
+
+En **Herramientas → Opciones → Vídeos**:
+
+- **Usar la sesión de**: el programa usa la sesión de tu navegador (sus *cookies*) para bajar vídeos con restricción de edad, privados a los que tienes acceso o de miembros. También hace que YouTube pida menos veces "confirma que no eres un bot". Funciona mejor con **Firefox**; con Chrome y Edge hay que cerrar el navegador antes, y a veces Windows no deja leer sus cookies.
+- **Descargar subtítulos**: en los idiomas que escribas (por ejemplo `es,en`). Si un vídeo no tiene subtítulos de verdad, se usan los automáticos.
+- **Incrustarlos en el vídeo**: van dentro del MP4 como una pista que activas en el reproductor. Si lo desmarcas, se guardan como un archivo `.srt` junto al vídeo.
+- **Poner la miniatura como carátula**: la imagen del vídeo queda como portada (también en los MP3), y el título y el autor se guardan dentro del archivo.
+
+## Descargar archivos
+
+Pega el enlace directo de un archivo (por ejemplo `https://web.com/programa.exe`). El programa:
+
+- Usa el **nombre que da el servidor** (aunque el enlace sea algo como `descargar.php?id=7`).
+- **Nunca sobrescribe** un archivo que ya tengas: si existe, añade ` (1)`.
+- Baja el archivo **en trozos por varias conexiones a la vez** si el servidor lo permite, lo que suele ir mucho más rápido.
+
+Si pegas el enlace de una **página web** (no de un archivo), el programa busca un vídeo en ella. Para ver todos los archivos que contiene, usa el **Capturador de enlaces**.
+
+## Capturador de enlaces
+
+La pestaña **Capturador de enlaces** sirve para ver **todo lo que se puede descargar** en una página antes de elegir.
+
+1. Pega el enlace de una página y pulsa **Analizar**.
+2. Aparece un **paquete** con sus archivos y vídeos: tipo, tamaño, servidor y si está **en línea** (se comprueba sin descargarlos).
+3. Marca lo que quieras (la casilla del paquete marca o desmarca todo).
+4. Pulsa **Añadir marcados a descargas**.
+
+**Panel Vistas** (a la derecha): casillas por **tipo de archivo**, **servidor** y **disponibilidad**, con su contador. Lo que desmarcas se oculta y **no se añade** a descargas.
+
+**Vigilar portapapeles**: con la casilla activada, cada vez que copias (Ctrl+C) un enlace de un vídeo o de un archivo en cualquier programa, aparece solo en el capturador. Las páginas normales (una noticia, un buscador…) no se capturan solas.
+
+Puedes pegar **varios enlaces a la vez** (un texto con muchos enlaces): se agrupan en un solo paquete.
+
+Con el botón derecho: marcar o desmarcar la selección, **copiar enlaces** (Ctrl+C) y **quitar** (Supr).
+
+## La lista de descargas
+
+**Columnas**: Nombre, Tamaño, Progreso, Velocidad, Tiempo restante, Estado, Formato y fecha en que se añadió. **Pulsa el título** de una columna para ordenar por ella; pulsa otra vez para invertir el orden.
+
+**Categorías** (a la izquierda): Todas, Sin terminar, Terminadas, Vídeo, Música, Documentos, Programas, Comprimidos, Imágenes y Otros, cada una con su contador.
+
+**Doble clic** en una descarga:
+
+- Terminada: **abre el archivo**.
+- Sin terminar: abre su **ventana de progreso**.
+
+**Botón derecho** (y menú **Descargas**): Ver progreso, Abrir archivo, Abrir carpeta contenedora, Copiar enlace, Reintentar, Cancelar y Quitar de la lista (tecla **Supr**). Puedes seleccionar varias con **Ctrl** o **Mayús**.
+
+**Quitar de la lista** no borra los archivos ya descargados; sí borra lo que estuviera a medias.
+
+La lista **se guarda al cerrar**: lo que estaba pendiente aparece como **Detenida** la próxima vez.
+
+## Ventana de progreso
+
+Haz doble clic en una descarga sin terminar (o botón derecho → **Ver progreso**). Verás:
+
+- Tamaño, cuánto lleva, velocidad y tiempo restante.
+- **Reanudable**: si la descarga puede seguir por donde iba si se corta.
+- **Los trozos que baja cada conexión**: una barra con el archivo entero, donde cada trozo se va rellenando, y una tabla con el detalle de cada uno.
+
+Cerrar esta ventana **no** detiene la descarga. Para pararla, usa **Cancelar descarga**.
+
+## Cola, conexiones y velocidad
+
+En la barra de herramientas:
+
+- **A la vez**: cuántas descargas se bajan al mismo tiempo (las demás esperan **En cola**).
+- **Conexiones**: cuántas conexiones usa cada archivo (de 1 a 16). Más conexiones suele ir más rápido, pero algunos servidores no lo permiten; el programa se adapta solo.
+- **Pausar cola**: detiene todo lo que está en marcha (sin perder lo bajado) y no arranca nada más hasta que lo vuelvas a pulsar.
+- **Limitar velocidad**: frena todas las descargas juntas, para seguir navegando o en videollamadas mientras descargas. La velocidad se elige en **Opciones → Descargas**.
+
+## Reanudar y reintentos
+
+- **Cancelar** una descarga **no** pierde lo bajado: con **Reintentar**, sigue por donde iba. Lo mismo si se corta internet o si cierras el programa a mitad.
+- Antes de seguir, el programa comprueba que el archivo del servidor no ha cambiado. Si cambió, empieza de cero (nunca mezcla dos versiones).
+- **Reintentos automáticos**: si una descarga falla por un corte o un error del servidor, se vuelve a intentar sola tras una cuenta atrás ("Reintento 1/3 en 25 s"). Los errores que no se arreglan solos (enlace inexistente, vídeo privado…) no se reintentan. Se ajusta en **Opciones → Descargas**.
+
+## Programador
+
+**Descargas → Programador…** sirve para descargar a una hora (por ejemplo, de noche):
+
+- **Empezar a las** una hora, los **días** que marques.
+- **Detener a las** otra hora (opcional).
+- Al empezar, puede **reintentar también** las descargas detenidas o con error.
+- **Al terminar**: no hacer nada, cerrar el programa, **suspender**, **hibernar** o **apagar** el equipo.
+
+También puedes elegir qué hacer **al terminar las descargas actuales, solo esta vez**, sin programar nada.
+
+Antes de apagar o suspender aparece una **cuenta atrás de 60 segundos** con un botón **Cancelar** (Enter también cancela).
+
+El programa tiene que estar abierto a esa hora (puede estar en la bandeja). No despierta al equipo si está suspendido.
+
+## Bandeja del sistema y avisos
+
+El Descargador pone un icono en la **bandeja** (junto al reloj de Windows):
+
+- **Cerrar la ventana la esconde**; las descargas siguen. Un clic en el icono la vuelve a abrir.
+- Para **salir de verdad**: **Salir** en el menú del icono, o **Archivo → Salir**.
+- Al pasar el ratón por el icono ves cuántas descargas hay en marcha y a qué velocidad.
+- Cuando una descarga **termina o falla** y no estás mirando la ventana, aparece un aviso de Windows.
+
+Todo esto se puede desactivar en **Opciones → Apariencia**.
+
+## Apariencia: modo oscuro
+
+En **Opciones → Apariencia → Tema**:
+
+- **Automático**: sigue a Windows (si cambias Windows a oscuro con el programa abierto, cambia en el momento).
+- **Claro** u **Oscuro**: fijos.
+
+## Actualizaciones
+
+- **yt-dlp** (el motor de los vídeos) se actualiza solo: al abrir, el programa busca una versión nueva y la usa a partir del siguiente arranque. Mantenerlo al día es importante, porque las webs de vídeo cambian a menudo.
+- **El propio programa**: si hay una versión nueva, aparece **"⬆ Versión X disponible"** abajo en la barra de estado. Al pulsarlo ves las novedades y el botón **Actualizar ahora**: el programa descarga la versión nueva, comprueba que llega bien, se cierra, se actualiza y se vuelve a abrir.
+- **Ayuda → Buscar actualizaciones ahora…** lo comprueba en el momento.
+- **Ayuda → Buscar actualizaciones al iniciar** activa o desactiva la comprobación automática al abrir.
+
+## Atajos de teclado
+
+| Atajo | Qué hace |
+|---|---|
+| **F1** | Abre esta ayuda |
+| **Enter** (en el campo del enlace) | Descargar / Analizar |
+| **Supr** (en la lista) | Quitar las descargas seleccionadas |
+| **Ctrl+A** (en la lista) | Seleccionar todas |
+| **Ctrl+C** (en el capturador) | Copiar los enlaces seleccionados |
+| **Alt+A**, **Alt+D**, **Alt+H**, **Alt+Y** | Abrir los menús Archivo, Descargas, Herramientas y Ayuda |
+
+## Problemas frecuentes
+
+**"Sign in to confirm you're not a bot" (YouTube)**: YouTube desconfía de algunas descargas. Activa **Opciones → Vídeos → Usar la sesión de** con el navegador donde tengas YouTube abierto (mejor Firefox).
+
+**Error 403 o "Video unavailable"**: el vídeo puede ser privado, tener restricción de edad o estar bloqueado en tu país. Prueba con la sesión del navegador. Si es un error general de YouTube, suele arreglarse con una versión nueva de yt-dlp, que el programa instala solo al abrirlo.
+
+**Windows dice "Windows protegió su PC" al abrir el programa**: es porque el programa no está firmado digitalmente. Pulsa **Más información → Ejecutar de todas formas**.
+
+**El antivirus avisa**: es habitual con programas hechos con PyInstaller que no están firmados. Puedes comprobar que tu copia es la oficial descargándola solo desde la página de *Releases* del proyecto en GitHub.
+
+**Una descarga se queda en "Error"**: pasa el ratón por encima de la palabra **Error** para ver el motivo, y prueba **Reintentar**.
+
+**El archivo de un enlace no aparece en el capturador**: algunas páginas crean sus enlaces con JavaScript y no se ven en su código; y los enlaces sin extensión (`descargar.php?id=7`) no se listan. Pega ese enlace directamente en la pestaña Descargas.
+
+## Dónde guarda sus datos
+
+| Qué | Dónde |
+|---|---|
+| Lo descargado | La carpeta elegida (por defecto `Descargas\Descargador`) |
+| Preferencias | Registro de Windows: `HKEY_CURRENT_USER\Software\Descargador` |
+| Lista de descargas | `%LOCALAPPDATA%\Descargador\descargas.json` |
+| Versiones nuevas de yt-dlp | `%LOCALAPPDATA%\Descargador\yt-dlp\` |
+| Registro de avisos y errores | `%LOCALAPPDATA%\Descargador\registro.txt` |
+
+Para abrir `%LOCALAPPDATA%`, pégalo en la barra de direcciones del Explorador de archivos.

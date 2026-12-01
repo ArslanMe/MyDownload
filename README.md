@@ -29,6 +29,7 @@ Pega un enlace y el programa decide cómo bajarlo:
 - **Calidad**: mejor calidad, 1080p, 720p, 480p, 360p o solo audio (MP3). Con **Formatos…** se ven todos los formatos de un vídeo (resolución, códec, tamaño) y se elige uno concreto.
 - **Subtítulos y carátula** (*Opciones → Vídeos*): subtítulos en los idiomas elegidos, dentro del MP4 o como `.srt` al lado; miniatura como carátula (también en los MP3) y título y autor dentro del archivo.
 - **Sesión del navegador** (*Opciones → Vídeos*): usa las cookies de Firefox, Chrome, Edge… para vídeos con restricción de edad o de miembros, y para que YouTube pida menos veces "confirma que no eres un bot".
+- **Ayuda integrada** (*Ayuda → Ayuda del Descargador* o **F1**): una guía de todas las funciones, por secciones y con buscador (sin importar tildes ni mayúsculas). Su texto está en `descargador/recursos/ayuda.md`.
 - **Ventana de progreso** (doble clic en una descarga sin terminar, o *Ver progreso*): tamaño, velocidad, tiempo restante, si es reanudable y **los trozos que baja cada conexión**, dibujados en una barra y en una tabla, como en IDM.
 - **Se actualiza solo**: al abrir comprueba si hay una versión nueva en *Releases* y, si la hay, la ofrece con sus novedades; *Actualizar ahora* la descarga (comprobando su huella SHA-256), cierra el programa, la instala encima y lo vuelve a abrir. También en *Ayuda → Buscar actualizaciones*.
 - **Lista de descargas completa**: columnas de tamaño, tiempo restante y fecha; se ordena pulsando el título de cada columna; **doble clic abre el archivo**; botón derecho con *Abrir archivo*, *Abrir carpeta contenedora* y *Copiar enlace*.
@@ -142,6 +143,8 @@ descargador/
     ├── programador.py         Diálogos del programador y de la cuenta atrás
     ├── formatos.py            Diálogo "Formatos…" de un vídeo
     ├── progreso.py            Ventana de progreso con los trozos de cada conexión
+    ├── ayuda.py               Ventana de ayuda (lee recursos/ayuda.md)
+    ├── acerca.py              "Acerca del Descargador": versión, autor y licencias
     ├── actualizacion.py       Aviso de versión nueva y su descarga
     ├── hilo_capturador.py     Analiza y comprueba enlaces en segundo plano (en paralelo)
     ├── hilo_descarga.py       Cada descarga corre en su propio hilo

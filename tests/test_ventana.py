@@ -384,3 +384,21 @@ def test_ventana_de_progreso_con_trozos(ventana, servidor):
     assert "Cancelada" in vp_.estado.text()
     vp_.close()
     esperar(lambda: id_ not in ventana.ventanas_progreso)   # se olvida al cerrarla
+
+
+# --------------------------------------------------------------------------------------
+# Menú Ayuda
+# --------------------------------------------------------------------------------------
+
+def test_menu_ayuda(ventana):
+    titulos = [a.text() for a in ventana.menuBar().actions()]
+    assert "A&yuda" in titulos
+    ventana.accion_ayuda.trigger()                          # F1
+    assert ventana.ventana_ayuda is not None and ventana.ventana_ayuda.isVisible()
+    assert ventana.accion_ayuda.shortcut().toString() == "F1"
+    ventana.ventana_ayuda.close()
+    # La casilla "Buscar actualizaciones al iniciar" guarda la preferencia.
+    ventana.accion_buscar_al_iniciar.setChecked(False)
+    assert QSettings().value(vp.AJUSTE_BUSCAR_VERSIONES, type=bool) is False
+    ventana.accion_buscar_al_iniciar.setChecked(True)
+    assert QSettings().value(vp.AJUSTE_BUSCAR_VERSIONES, type=bool) is True

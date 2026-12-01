@@ -9,3 +9,6 @@ Se usa el formato "semántico" MAYOR.MENOR.PARCHE: el PARCHE sube con arreglos, 
 con funciones nuevas y el MAYOR con cambios grandes.
 """
 __version__ = "0.2.0"
+__autor__ = "Raudel Camacho"
+__licencia__ = "MIT"
+__anio__ = "2026"
