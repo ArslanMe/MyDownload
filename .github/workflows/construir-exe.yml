@@ -28,6 +28,23 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Con una etiqueta de versión, comprobamos que coincide con descargador.__version__.
+      # Si no, el programa publicado se creería de otra versión (y, por ejemplo, avisaría
+      # siempre de que hay una "nueva"). Mejor fallar aquí y avisar.
+      - name: Comprobar que la etiqueta coincide con la versión
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = python -c "import descargador; print(descargador.__version__)"
+          $etiqueta = $env:GITHUB_REF_NAME.TrimStart('v', 'V')
+          if ($version -ne $etiqueta) {
+            Write-Error "La etiqueta $env:GITHUB_REF_NAME no coincide con __version__ = $version (descargador/__init__.py)"
+            exit 1
+          }
+          # ${version} con llaves: "$version:" sería un error (PowerShell lo leería
+          # como una variable con ámbito, al estilo de $env:PATH).
+          Write-Output "Versión ${version}: correcto"
+
       - name: Construir y probar el .exe
         shell: pwsh
         run: .\empaquetar\construir.ps1

@@ -11,7 +11,6 @@ import json
 import os
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from pathlib import Path
 
 from descargador.config import CARPETA_DATOS
 
@@ -54,6 +53,8 @@ class Descarga:
     # Un formato concreto elegido en "Formatos…" (si no, se usa "formato" de la lista).
     formato_propio: str = ""    # selector de yt-dlp, p. ej. "137+bestaudio"
     formato_nombre: str = ""    # lo que se ve en la columna Formato
+    huella: str = ""            # suma SHA-256 publicada (se comprueba al terminar)
+    verificada: bool = False    # True si se comprobó que coincide
 
 
 def cargar() -> list[Descarga]:

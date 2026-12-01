@@ -43,6 +43,9 @@ def ventana(app, tmp_path, monkeypatch):
     # monkeypatch cambia algo SOLO durante la prueba y lo restaura después.
     monkeypatch.setattr(historial, "ARCHIVO", tmp_path / "descargas.json")
     monkeypatch.setattr(actualizador, "buscar_actualizacion", lambda version: None)
+    # Tampoco preguntamos a GitHub por versiones nuevas del programa.
+    from descargador import actualizacion_programa
+    monkeypatch.setattr(actualizacion_programa, "buscar_version_nueva", lambda *a, **k: None)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
     ajustes = QSettings()
     ajustes.clear()
@@ -291,10 +294,8 @@ def test_cancelar_la_cuenta_atras_no_hace_nada(ventana, servidor, monkeypatch):
 # Columnas, ordenar, abrir archivo, copiar enlace y Formatos…
 # --------------------------------------------------------------------------------------
 
-from PySide6.QtCore import Qt                          # noqa: E402
 from PySide6.QtGui import QDesktopServices             # noqa: E402
 
-from descargador.motor import descarga as motor_descarga   # noqa: E402
 from descargador.motor.descarga import FormatoDisponible   # noqa: E402
 from descargador.ui import formatos as ui_formatos     # noqa: E402
 
@@ -357,3 +358,125 @@ def test_elegir_un_formato_concreto(ventana, monkeypatch):
     assert ventana.tabla.item(0, vp.COL_FORMATO).text() == "Audio mp4a (m4a)"
     assert ventana.campo_url.text() == ""
     esperar(lambda: ventana.hilo_formatos is None)
+
+
+# --------------------------------------------------------------------------------------
+# Ventana de progreso con los trozos de cada conexión
+# --------------------------------------------------------------------------------------
+
+def test_ventana_de_progreso_con_trozos(ventana, servidor):
+    id_ = descargar(ventana, f"{servidor.base}/archivo/{8 * MB}?kbps=1024&prog=1")
+    esperar(lambda: id_ in ventana.ultimo_progreso
+            and len(ventana.ultimo_progreso[id_].trozos or ()) >= 4)
+    ventana.tabla.clearSelection()
+    ventana.tabla.selectRow(ventana._fila_de(id_))
+    ventana.tabla.cellDoubleClicked.emit(ventana._fila_de(id_), 0)   # sin terminar: progreso
+    vp_ = ventana.ventanas_progreso[id_]
+    assert vp_.isVisible()
+    esperar(lambda: vp_.tabla.rowCount() >= 4)
+    estados = {vp_.tabla.item(f, 5).text() for f in range(vp_.tabla.rowCount())}
+    assert "Descargando" in estados
+    assert vp_.reanudable.text().startswith("Sí")
+    assert vp_.barra.trozos and vp_.barra.total == 8 * MB
+    assert not vp_.barra.grab().isNull()                # se dibuja sin errores
+    vp_.boton_cancelar.click()                          # cancelar desde la ventana
+    esperar(lambda: ventana.descargas[id_].estado == "cancelada")
+    assert "Cancelada" in vp_.estado.text()
+    vp_.close()
+    esperar(lambda: id_ not in ventana.ventanas_progreso)   # se olvida al cerrarla
+
+
+# --------------------------------------------------------------------------------------
+# Menú Ayuda
+# --------------------------------------------------------------------------------------
+
+def test_menu_ayuda(ventana):
+    titulos = [a.text() for a in ventana.menuBar().actions()]
+    assert "A&yuda" in titulos
+    ventana.accion_ayuda.trigger()                          # F1
+    assert ventana.ventana_ayuda is not None and ventana.ventana_ayuda.isVisible()
+    assert ventana.accion_ayuda.shortcut().toString() == "F1"
+    ventana.ventana_ayuda.close()
+    # La casilla "Buscar actualizaciones al iniciar" guarda la preferencia.
+    ventana.accion_buscar_al_iniciar.setChecked(False)
+    assert QSettings().value(vp.AJUSTE_BUSCAR_VERSIONES, type=bool) is False
+    ventana.accion_buscar_al_iniciar.setChecked(True)
+    assert QSettings().value(vp.AJUSTE_BUSCAR_VERSIONES, type=bool) is True
+
+
+# --------------------------------------------------------------------------------------
+# Capturador: volúmenes en paquetes, "ya en tu lista", carpetas y sumas SHA-256
+# --------------------------------------------------------------------------------------
+
+def test_capturador_volumenes_y_ya_en_lista(ventana, servidor):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QTreeWidgetItem
+    from descargador.motor.capturador import Captura, Enlace
+    from descargador.motor.huellas import calcular
+    from servidor_pruebas import contenido, huella
+
+    ya_estaba = f"{servidor.base}/archivo/1000"
+    id_viejo = descargar(ventana, ya_estaba)
+    esperar(lambda: ventana.descargas[id_viejo].estado == "completada")
+
+    def enlace(n, url=None, carpeta="", huella_=""):
+        return Enlace(url=url or f"{servidor.base}/archivo/{n}", nombre=f"vol.part{n}.rar"
+                      if n < 10 else f"f{n}.bin", tipo="Comprimido", servidor="local",
+                      carpeta_relativa=carpeta, huella=huella_, disponible=True)
+    captura = Captura("Carpeta", [
+        enlace(1, url=f"{servidor.base}/archivo/1001"), enlace(2, url=f"{servidor.base}/archivo/1002"),
+        enlace(20000, carpeta="docs/viejos", huella_=huella(contenido(20000, 1))),
+        enlace(30000, huella_="0" * 64),             # suma equivocada: debe fallar
+        enlace(1000, url=ya_estaba),
+    ], es_lista=True)
+    panel = ventana.capturador
+    provisional = QTreeWidgetItem(["…"])
+    panel.arbol.addTopLevelItem(provisional)
+    panel._al_capturar(object(), captura, provisional)
+
+    titulos = [panel.arbol.topLevelItem(i).text(0) for i in range(panel.arbol.topLevelItemCount())]
+    assert titulos == ["Carpeta", "vol (2 partes)"]
+    principal = panel.arbol.topLevelItem(0)
+    repetido = principal.child(2)
+    assert "Ya está en tu lista" in repetido.toolTip(0)
+    assert repetido.checkState(0) == Qt.Unchecked            # sale desmarcado
+
+    antes = set(ventana.descargas)
+    panel.anadir_marcados()
+    nuevas = {ventana.descargas[i].nombre: i for i in set(ventana.descargas) - antes}
+    assert sorted(nuevas) == ["f20000.bin", "f30000.bin", "vol.part1.rar", "vol.part2.rar"]
+    bueno, malo = nuevas["f20000.bin"], nuevas["f30000.bin"]
+    esperar(lambda: all(ventana.descargas[i].estado in ("completada", "error")
+                        for i in nuevas.values()))
+    d = ventana.descargas[bueno]
+    # Mismo árbol que en el servidor: <carpeta>/Carpeta/docs/viejos/...
+    assert Path(d.ruta).parent == ventana.carpeta / "Carpeta" / "docs" / "viejos"
+    assert d.verificada and estado(ventana, bueno) == "Completado ✓"
+    assert calcular(Path(d.ruta)) == d.huella
+    assert ventana.descargas[malo].estado == "error"          # error definitivo, sin reintentos
+    assert "no coincide" in ventana.descargas[malo].mensaje
+    assert ventana.descargas[malo].reintentos == 0
+
+
+def test_comprobar_suma_desde_la_lista(ventana, servidor, monkeypatch):
+    from servidor_pruebas import contenido, huella
+
+    id_ = descargar(ventana, f"{servidor.base}/archivo/50000")
+    esperar(lambda: ventana.descargas[id_].estado == "completada")
+    assert estado(ventana, id_) == "Completado"               # sin suma conocida: sin ✓
+    ventana.tabla.selectRow(ventana._fila_de(id_))
+    assert ventana.accion_huella.isEnabled()
+
+    abiertos = []
+    monkeypatch.setattr(vp.DialogoHuella, "exec", lambda self: abiertos.append(self))
+    ventana.accion_huella.trigger()
+    dialogo = abiertos[0]
+    esperar(lambda: "sha256" in dialogo.calculadas)
+    assert dialogo.calculada.text() == huella(contenido(50000, 1))
+    dialogo.esperada.setText(huella(contenido(50000, 1)).upper())
+    assert "✓ Coincide" in dialogo.resultado.text()
+    dialogo.esperada.setText("ab" * 16)                        # una MD5: cambia el algoritmo
+    assert dialogo.algoritmo.currentData() == "md5"
+    esperar(lambda: "md5" in dialogo.calculadas)
+    assert "NO coincide" in dialogo.resultado.text()
+    dialogo.reject()

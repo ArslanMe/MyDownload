@@ -10,17 +10,18 @@ motor se puede usar y probar desde un script, sin abrir ninguna ventana.
 La interfaz se entera del progreso a través de una función "callback" que le pasamos.
 """
 import hashlib
+import math
 import json
 import re
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Callable
 
 from yt_dlp import YoutubeDL
 from yt_dlp.extractor import gen_extractor_classes
 
-from descargador.motor import archivo
+from descargador.motor import archivo, huellas
 from descargador.motor.limitador import LIMITADOR
 
 
@@ -40,6 +41,9 @@ class Progreso:
     conexiones: int = 0         # conexiones recibiendo datos a la vez (archivos normales)
     total: int | None = None    # tamaño en bytes (de la parte que se baja ahora), si se sabe
     eta: float | None = None    # segundos que faltan, si se pueden calcular
+    # Archivos con varias conexiones: foto de los trozos, ((inicio, fin, hecho, ocupado), ...)
+    # para la ventana de progreso. None si no se baja por trozos.
+    trozos: tuple | None = None
 
 
 # Tipo del callback: recibe un Progreso y no devuelve nada.
@@ -165,9 +169,13 @@ def buscar_formato(id_formato: str) -> Formato:
 
 def descargar(url: str, carpeta: Path, formato: Formato,
               al_progresar: CallbackProgreso | None = None,
-              conexiones: int = archivo.CONEXIONES_POR_DEFECTO) -> Path | None:
+              conexiones: int = archivo.CONEXIONES_POR_DEFECTO,
+              huella_esperada: str = "") -> Path | None:
     """Descarga `url` en `carpeta` y devuelve la ruta del archivo final (o None si no se
     pudo saber). Punto de entrada único: decide el motor y lo usa.
+
+    `huella_esperada`: si se conoce la suma SHA-256 (u otra) del archivo, se comprueba al
+    terminar y, si no coincide, se lanza un error (ver _verificar).
 
     `conexiones`: cuántas conexiones a la vez usar con archivos normales, si el servidor
     lo permite (los vídeos los gestiona yt-dlp a su manera).
@@ -182,22 +190,47 @@ def descargar(url: str, carpeta: Path, formato: Formato,
         respuesta = archivo.abrir(url)
         if not archivo.es_pagina_web(respuesta):
             # Es un archivo: lo bajamos nosotros, con varias conexiones si se puede.
-            def traducir(nombre, hecho, total, velocidad, activas):
+            def traducir(nombre, hecho, total, velocidad, activas, trozos):
                 porcentaje = hecho * 100 / total if total else None
                 eta = (total - hecho) / velocidad if total and velocidad else None
                 avisar(Progreso("descargando", nombre, "", porcentaje, velocidad,
-                                directo=True, conexiones=activas, total=total, eta=eta))
-            return archivo.descargar(url, respuesta, carpeta, traducir, conexiones)
+                                directo=True, conexiones=activas, total=total, eta=eta,
+                                trozos=trozos))
+            ruta = archivo.descargar(url, respuesta, carpeta, traducir, conexiones)
+            return _verificar(ruta, huella_esperada, avisar)
         respuesta.close()  # es una página: cerramos y dejamos que yt-dlp la analice
 
     try:
-        return _descargar_con_yt_dlp(url, carpeta, formato, avisar)
+        ruta = _descargar_con_yt_dlp(url, carpeta, formato, avisar)
     except Exception as error:
         if "Unsupported URL" in str(error):
             # Mensaje de yt-dlp poco claro para el usuario: lo traducimos.
             raise ValueError("Es una página web sin vídeo. Para ver los archivos que contiene, "
                              "usa la pestaña «Capturador de enlaces»") from error
         raise
+    return _verificar(ruta, huella_esperada, avisar)
+
+
+NO_COINCIDE = "La suma de comprobación no coincide"
+
+
+def _verificar(ruta: Path | None, esperada: str, avisar: CallbackProgreso) -> Path | None:
+    """Si sabemos qué huella debe tener el archivo, la calculamos y comparamos.
+
+    Si no coincide, el archivo llegó dañado o no es el que se publicó (incluso podría
+    haber sido manipulado): lanzamos un error para que la descarga quede en "Error". No
+    lo borramos: el usuario decide. NO_COINCIDE está entre los errores definitivos, así
+    que no se reintenta solo (repetir la descarga daría el mismo archivo)."""
+    if not esperada or ruta is None or not ruta.is_file():
+        return ruta
+
+    def progreso(leido, total):
+        avisar(Progreso("procesando", ruta.name, "", leido * 100 / total if total else None,
+                        None, directo=True))
+
+    if not huellas.coincide(ruta, esperada, progreso):
+        raise ValueError(f"{NO_COINCIDE}: el archivo puede estar dañado o no ser el publicado")
+    return ruta
 
 
 # Errores que NO se arreglan reintentando: el enlace no existe, no tenemos permiso, el
@@ -206,6 +239,7 @@ def descargar(url: str, carpeta: Path, formato: Formato,
 # sí son temporales, por eso la expresión los excluye.
 _DEFINITIVOS = re.compile(
     r"(?i)HTTP Error 4(?!08|29)\d\d|página web sin vídeo|Unsupported URL|Video unavailable"
+    r"|suma de comprobación no coincide"
     r"|Private video|video is private|has been removed|no longer available|Ya existe")
 
 
@@ -228,6 +262,7 @@ def es_sitio_de_video(url: str) -> bool:
     return any(e.suitable(url) for e in _extractores_de_sitios())
 
 
+@lru_cache(maxsize=8192)   # recuerda la respuesta de cada enlace (cuesta ~2 ms calcularla)
 def id_de_video(url: str) -> str | None:
     """Identificador único de un vídeo, sea cual sea la forma del enlace.
 
@@ -437,8 +472,8 @@ def _escribir_notas(notas: Path, archivos: set[Path]) -> None:
 def _borrar_temporales(archivos: set[Path]) -> None:
     """Borra lo que quedó a medias: el ".part", el ".ytdl" (notas internas de yt-dlp
     para reanudar) y la parte de vídeo que ya bajó si faltaba unirla con el audio."""
-    for archivo in archivos:
-        for candidato in (archivo, archivo.with_name(archivo.name + ".ytdl")):
+    for ruta in archivos:
+        for candidato in (ruta, ruta.with_name(ruta.name + ".ytdl")):
             try:
                 candidato.unlink(missing_ok=True)
             except OSError:
@@ -488,3 +523,18 @@ def formatear_velocidad(bytes_por_segundo: float | None) -> str:
             return f"{valor:.1f} {unidad}"
         valor /= 1024
     return f"{valor:.1f} GB/s"
+
+
+def formatear_tiempo(segundos: float | None) -> str:
+    """125 -> "2 min 5 s"; 3700 -> "1 h 1 min"."""
+    if segundos is None or segundos < 0:
+        return "—"
+    # Hacia arriba: si quedan 0,4 s, decir "0 s" parecería que ya ha terminado.
+    segundos = math.ceil(segundos)
+    if segundos < 60:
+        return f"{segundos} s"
+    if segundos < 3600:
+        return f"{segundos // 60} min {segundos % 60} s"
+    # divmod(a, b) devuelve a la vez el cociente y el resto: divmod(3700, 3600) = (1, 100)
+    horas, resto = divmod(segundos, 3600)
+    return f"{horas} h {resto // 60} min"

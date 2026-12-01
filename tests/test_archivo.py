@@ -39,7 +39,7 @@ def bajar(url: str, carpeta: Path, conexiones: int = 8, al_progresar=None) -> Pa
 
 def cancelar_al(porcentaje: float):
     """Devuelve un callback que "pulsa Cancelar" al llegar a ese porcentaje."""
-    def cb(nombre, hecho, total, velocidad, activas):
+    def cb(nombre, hecho, total, velocidad, activas, trozos):
         if total and hecho >= total * porcentaje / 100:
             raise Cancelado()
     return cb

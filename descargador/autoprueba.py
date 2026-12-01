@@ -53,8 +53,8 @@ def ejecutar(destino: str, url_prueba: str | None, version_yt_dlp: str) -> int:
 
     def qt():
         import PySide6
-        from PySide6.QtWidgets import QApplication  # noqa: F401 - basta con que cargue
-        return PySide6.__version__
+        from PySide6.QtWidgets import QApplication   # basta con que cargue sin error
+        return f"{PySide6.__version__} ({QApplication.__name__} disponible)"
 
     def extractores():
         from descargador.motor.descarga import es_sitio_de_video

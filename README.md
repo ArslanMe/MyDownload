@@ -18,6 +18,10 @@ Pega un enlace y el programa decide cómo bajarlo:
   - **Vigilar portapapeles**: al copiar (Ctrl+C) un enlace de vídeo o de archivo en el navegador, aparece solo en el capturador. Las páginas normales no se capturan solas, para no llenarlo de ruido.
   - Puedes pegar **varios enlaces a la vez** (un texto con muchos enlaces): se agrupan en un paquete.
   - Botón derecho: marcar, desmarcar, copiar enlaces (Ctrl+C) y quitar (Supr).
+  - **Volúmenes** (`.part1.rar`, `.7z.001`, `.r00`, `.z01`…) agrupados en su propio paquete; los enlaces que **ya están en tu lista** salen desmarcados.
+  - **Carpetas "Index of /"** de un servidor, con sus subcarpetas: se descargan con el mismo árbol.
+  - **Releases de GitHub**: todos sus archivos con tamaño y suma SHA-256.
+- **Sumas de comprobación**: si se conoce la SHA-256 de un archivo (p. ej. en una Release de GitHub), se comprueba sola al terminar (**Completado ✓**). Y con *Comprobar suma (SHA-256)…* calculas la de cualquier descarga (MD5, SHA-1, SHA-256 o SHA-512) y la comparas con la que publica la web.
 - **Varias conexiones por descarga** (archivos normales): si el servidor lo permite, el archivo se baja en trozos por varias conexiones a la vez (8 por defecto, ajustable de 1 a 16 en la barra). En servidores que limitan la velocidad de cada conexión, va varias veces más rápido.
 - **Reanudar**: una descarga cancelada, cortada o interrumpida al cerrar el programa sigue **por donde iba** con *Reintentar*, sin volver a bajar lo que ya tenía, **también los vídeos**. Antes de continuar un archivo se comprueba que no ha cambiado en el servidor; si cambió, empieza de cero.
 - **Programador** (*Descargas → Programador…*): empezar a una hora los días elegidos, parar a otra y, al terminar, cerrar el programa, suspender, hibernar o apagar el equipo (con una cuenta atrás de 60 s que se puede cancelar). También "al terminar las descargas actuales, solo esta vez". **Pausar cola** detiene todo sin perder lo bajado.
@@ -29,6 +33,9 @@ Pega un enlace y el programa decide cómo bajarlo:
 - **Calidad**: mejor calidad, 1080p, 720p, 480p, 360p o solo audio (MP3). Con **Formatos…** se ven todos los formatos de un vídeo (resolución, códec, tamaño) y se elige uno concreto.
 - **Subtítulos y carátula** (*Opciones → Vídeos*): subtítulos en los idiomas elegidos, dentro del MP4 o como `.srt` al lado; miniatura como carátula (también en los MP3) y título y autor dentro del archivo.
 - **Sesión del navegador** (*Opciones → Vídeos*): usa las cookies de Firefox, Chrome, Edge… para vídeos con restricción de edad o de miembros, y para que YouTube pida menos veces "confirma que no eres un bot".
+- **Ayuda integrada** (*Ayuda → Ayuda del Descargador* o **F1**): una guía de todas las funciones, por secciones y con buscador (sin importar tildes ni mayúsculas). Su texto está en `descargador/recursos/ayuda.md`.
+- **Ventana de progreso** (doble clic en una descarga sin terminar, o *Ver progreso*): tamaño, velocidad, tiempo restante, si es reanudable y **los trozos que baja cada conexión**, dibujados en una barra y en una tabla, como en IDM.
+- **Se actualiza solo**: al abrir comprueba si hay una versión nueva en *Releases* y, si la hay, la ofrece con sus novedades; *Actualizar ahora* la descarga (comprobando su huella SHA-256), cierra el programa, la instala encima y lo vuelve a abrir. También en *Ayuda → Buscar actualizaciones*.
 - **Lista de descargas completa**: columnas de tamaño, tiempo restante y fecha; se ordena pulsando el título de cada columna; **doble clic abre el archivo**; botón derecho con *Abrir archivo*, *Abrir carpeta contenedora* y *Copiar enlace*.
 - **Cola de descargas**: eliges cuántas descargas van a la vez (1–10); las demás esperan "En cola".
 - **Cancelar, quitar y reintentar**: con la barra de herramientas o el botón derecho del ratón. Las descargas canceladas no dejan archivos a medias.
@@ -94,6 +101,8 @@ También se construye solo en GitHub (**Actions → Construir .exe**) en cada pu
 
 ### Publicar una versión
 
+Antes, sube el número de versión en `descargador/__init__.py` (`__version__ = "0.3.0"`) y usa **el mismo** en la etiqueta (`v0.3.0`). Si no coinciden, GitHub Actions se niega a publicar: el programa se creería de otra versión.
+
 **Desde la página de GitHub:** *Releases → Draft a new release*, escribe la etiqueta (por ejemplo `v0.1.0`) y elige *Create new tag on publish*, con `main` como destino, y pulsa *Publish release*. GitHub Actions construye el `.exe`, lo prueba y adjunta `Descargador-windows.zip` a esa Release en unos minutos.
 
 **Desde la terminal:** lo mismo, subiendo la etiqueta:
@@ -118,6 +127,7 @@ descargador/
 ├── historial.py               Guarda/carga la lista de descargas (JSON)
 ├── categorias.py              Categorías de la lista (Vídeo, Programas, Terminadas…)
 ├── programador.py             Qué está programado y cuándo toca empezar o parar
+├── actualizacion_programa.py  Buscar, descargar e instalar versiones nuevas del programa
 ├── sistema.py                 Apagar, suspender o hibernar Windows
 ├── motor/                     Lógica de descarga, SIN interfaz (se puede usar desde un script)
 │   ├── descarga.py            Decide el motor (yt-dlp o HTTP) y define las calidades
@@ -125,7 +135,9 @@ descargador/
 │   ├── segmentos.py           Planificador: qué trozo del archivo baja cada conexión
 │   ├── limitador.py           Limitador de velocidad global ("cubo de fichas")
 │   ├── listas.py              Lee listas de reproducción y canales
-│   ├── capturador.py          Busca enlaces en una página y comprueba tamaño/disponibilidad
+│   ├── capturador.py          Busca enlaces en una página (y en carpetas "Index of" y Releases
+│   │                          de GitHub), agrupa volúmenes y comprueba tamaño/disponibilidad
+│   ├── huellas.py             Sumas de comprobación (SHA-256, SHA-1, MD5, SHA-512)
 │   └── actualizador.py        Actualización automática de yt-dlp
 └── ui/                        Interfaz PySide6
     ├── ventana_principal.py   Ventana, pestañas, tabla de descargas, cola y acciones
@@ -136,6 +148,11 @@ descargador/
     ├── bandeja.py             Icono en la bandeja del sistema y notificaciones
     ├── programador.py         Diálogos del programador y de la cuenta atrás
     ├── formatos.py            Diálogo "Formatos…" de un vídeo
+    ├── progreso.py            Ventana de progreso con los trozos de cada conexión
+    ├── huella.py              Diálogo "Comprobar suma…"
+    ├── ayuda.py               Ventana de ayuda (lee recursos/ayuda.md)
+    ├── acerca.py              "Acerca del Descargador": versión, autor y licencias
+    ├── actualizacion.py       Aviso de versión nueva y su descarga
     ├── hilo_capturador.py     Analiza y comprueba enlaces en segundo plano (en paralelo)
     ├── hilo_descarga.py       Cada descarga corre en su propio hilo
     ├── hilo_analisis.py       Lee listas en segundo plano

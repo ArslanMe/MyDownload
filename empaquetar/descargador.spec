@@ -32,7 +32,8 @@ a = Analysis(
     datas=[
         (str(DEPENDENCIAS / "bin"), "bin"),          # ffmpeg, ffprobe, deno
         (str(DEPENDENCIAS / "yt-dlp"), "yt-dlp"),    # los .whl de yt-dlp y yt-dlp-ejs
-        (str(RAIZ / "descargador" / "recursos"), "descargador/recursos"),  # icono
+        (str(RAIZ / "descargador" / "recursos"), "descargador/recursos"),  # icono y ayuda
+        (str(RAIZ / "LICENSE"), "."),                # "Ver licencia" en Acerca de
     ],
     excludes=sorted(NO_HACEN_FALTA),
 )

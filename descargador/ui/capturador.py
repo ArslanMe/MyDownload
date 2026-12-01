@@ -13,6 +13,7 @@ que contienen -> marcas lo que quieres -> "Añadir marcados a descargas".
 Lo que el panel Vistas oculta NO se añade a descargas: solo lo visible y marcado.
 """
 from collections import Counter
+from typing import Callable
 
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QKeySequence
@@ -34,6 +35,7 @@ from PySide6.QtWidgets import (
 from descargador.motor.capturador import (
     Captura,
     Enlace,
+    agrupar_volumenes,
     estado_de,
     extraer_enlaces,
     formatear_tamano,
@@ -67,7 +69,11 @@ class PanelCapturador(QWidget):
         super().__init__()
         # Para cada hilo: su paquete y las filas de sus enlaces (en el orden de la
         # Captura, así el "índice" que manda el hilo es la posición en esta lista).
-        self.paquetes: dict[HiloCapturador, tuple[QTreeWidgetItem, list[QTreeWidgetItem]]] = {}
+        # Para cada hilo: sus paquetes (uno principal + uno por cada archivo partido en
+        # volúmenes) y las filas de sus enlaces en el orden de la Captura.
+        self.paquetes: dict[HiloCapturador, tuple[list[QTreeWidgetItem], list[QTreeWidgetItem]]] = {}
+        # La ventana principal pone aquí cómo saber si un enlace ya está en su lista.
+        self.ya_en_lista: Callable[[Enlace], bool] = lambda enlace: False
         self.hilos: set[HiloCapturador] = set()
         # Enlaces ya capturados del portapapeles (Windows a veces avisa dos veces de
         # la misma copia, y no queremos dos paquetes iguales).
@@ -224,39 +230,60 @@ class PanelCapturador(QWidget):
             self.arbol.insertTopLevelItem(indice, vacio)
             return
 
-        paquete = QTreeWidgetItem([captura.titulo])
+        # Los archivos partidos en volúmenes (peli.part1.rar, part2...) van cada uno a su
+        # propio paquete, para marcarlos o desmarcarlos de una vez. El resto, al principal.
+        grupos, resto = agrupar_volumenes(captura.enlaces)
+        if resto:
+            grupos.insert(0, (captura.titulo, resto))
+
+        self.arbol.blockSignals(True)   # sin avisos de itemChanged mientras montamos
+        filas: list[QTreeWidgetItem | None] = [None] * len(captura.enlaces)
+        paquetes = []
+        for posicion, (titulo, indices) in enumerate(grupos):
+            paquete = self._nuevo_paquete(titulo, captura)
+            for i in indices:
+                enlace = captura.enlaces[i]
+                # ¿Ya está en la lista de descargas? Sale desmarcado (y se ve en las Vistas).
+                enlace.ya_en_lista = self.ya_en_lista(enlace)
+                fila = QTreeWidgetItem()
+                fila.setFlags(fila.flags() | Qt.ItemIsUserCheckable)
+                fila.setCheckState(COL_NOMBRE, Qt.Unchecked if enlace.ya_en_lista else Qt.Checked)
+                self._pintar(fila, enlace)
+                paquete.addChild(fila)
+                filas[i] = fila
+            self.arbol.insertTopLevelItem(indice + posicion, paquete)
+            paquete.setExpanded(True)
+            paquetes.append(paquete)
+        self.arbol.blockSignals(False)
+
+        self.paquetes[hilo] = (paquetes, filas)
+        for paquete in paquetes:
+            self._pintar_paquete(paquete)
+        self.temporizador_refresco.start()
+
+    def _nuevo_paquete(self, titulo: str, captura: Captura) -> QTreeWidgetItem:
+        paquete = QTreeWidgetItem([titulo])
         # ItemIsAutoTristate: la casilla del paquete refleja a sus hijos
         # (todos marcados ☑, ninguno ☐, algunos ▣) y al pulsarla los cambia a todos.
         paquete.setFlags(paquete.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
+        # La Captura de la que sale (la misma para todos sus paquetes): dice a qué
+        # subcarpeta van sus archivos al descargarlos.
         paquete.setData(COL_NOMBRE, Qt.UserRole, captura)
         fuente = paquete.font(COL_NOMBRE)
         fuente.setBold(True)
         paquete.setFont(COL_NOMBRE, fuente)
-
-        self.arbol.blockSignals(True)   # sin avisos de itemChanged mientras montamos
-        filas = []
-        for enlace in captura.enlaces:
-            fila = QTreeWidgetItem()
-            fila.setFlags(fila.flags() | Qt.ItemIsUserCheckable)
-            fila.setCheckState(COL_NOMBRE, Qt.Checked)
-            self._pintar(fila, enlace)
-            paquete.addChild(fila)
-            filas.append(fila)
-        self.arbol.insertTopLevelItem(indice, paquete)
-        paquete.setExpanded(True)
-        self.arbol.blockSignals(False)
-
-        self.paquetes[hilo] = (paquete, filas)
-        self._pintar_paquete(paquete)
-        self.temporizador_refresco.start()
+        return paquete
 
     def _al_comprobar(self, hilo: HiloCapturador, indice: int, enlace: Enlace) -> None:
         if hilo not in self.paquetes:
             return  # paquete ya quitado o añadido a descargas
-        paquete, filas = self.paquetes[hilo]
+        _, filas = self.paquetes[hilo]
         fila = filas[indice]
-        if fila.parent() is None:
+        paquete = fila.parent()
+        if paquete is None:
             return  # esta fila ya se quitó o se añadió a descargas
+        # La copia comprobada no sabe que ya estaba en la lista: se lo decimos.
+        enlace.ya_en_lista = fila.data(COL_NOMBRE, ROL_ENLACE).ya_en_lista
         # Cada setText() dispararía itemChanged -> _actualizar_resumen(), que recorre todo
         # el árbol. Bloqueamos esos avisos mientras pintamos y refrescamos una sola vez.
         self.arbol.blockSignals(True)
@@ -330,10 +357,12 @@ class PanelCapturador(QWidget):
             self._pintar_paquete(paquete)
 
     def _quitar_paquete(self, paquete: QTreeWidgetItem) -> None:
-        for hilo, (p, _) in list(self.paquetes.items()):
-            if p is paquete:
-                hilo.detener()
-                del self.paquetes[hilo]
+        for hilo, (lista, _) in list(self.paquetes.items()):
+            if any(p is paquete for p in lista):
+                lista[:] = [p for p in lista if p is not paquete]
+                if not lista:            # ya no le queda ningún paquete a ese análisis
+                    hilo.detener()
+                    del self.paquetes[hilo]
         self.arbol.takeTopLevelItem(self.arbol.indexOfTopLevelItem(paquete))  # ver vaciar()
 
     def _marcar_seleccion(self, estado: Qt.CheckState) -> None:
@@ -414,7 +443,12 @@ class PanelCapturador(QWidget):
     def _pintar(self, fila: QTreeWidgetItem, enlace: Enlace) -> None:
         fila.setData(COL_NOMBRE, ROL_ENLACE, enlace)
         fila.setText(COL_NOMBRE, enlace.nombre)
-        fila.setToolTip(COL_NOMBRE, enlace.url)
+        aviso = "Ya está en tu lista de descargas\n" if enlace.ya_en_lista else ""
+        huella = f"\nSHA-256: {enlace.huella}" if enlace.huella else ""
+        fila.setToolTip(COL_NOMBRE, f"{aviso}{enlace.url}{huella}")
+        fuente = fila.font(COL_NOMBRE)
+        fuente.setItalic(enlace.ya_en_lista)      # en cursiva: ya lo tienes
+        fila.setFont(COL_NOMBRE, fuente)
         fila.setText(COL_TIPO, enlace.tipo)
         fila.setText(COL_TAMANO, formatear_tamano(enlace.tamano))
         fila.setTextAlignment(COL_TAMANO, Qt.AlignRight | Qt.AlignVCenter)
