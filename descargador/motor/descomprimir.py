@@ -58,6 +58,20 @@ class ErrorDescompresion(Exception):
     """Algo salió mal al descomprimir; el mensaje ya está pensado para el usuario."""
 
 
+class ContrasenaNecesaria(ErrorDescompresion):
+    """Lleva contraseña y ninguna de las que tenemos sirve. La interfaz la pide al usuario
+    y vuelve a intentarlo con ella (ver ventana_principal._pedir_contrasena)."""
+
+
+_CONTRASENA = re.compile(r"Wrong password|Can not open encrypted archive", re.I)
+
+
+def _error(salida: str) -> ErrorDescompresion:
+    """El error que toca según lo que escribió 7-Zip."""
+    clase = ContrasenaNecesaria if _CONTRASENA.search(salida) else ErrorDescompresion
+    return clase(_traducir_error(salida))
+
+
 @dataclass
 class OpcionesDescompresion:
     subcarpeta: bool = True        # en una carpeta con el nombre del archivo (si no, al lado)
@@ -177,7 +191,7 @@ def _listar(archivo: Path, contrasena: str | None) -> tuple[bool, list[tuple[str
     if codigo != 0:
         if re.search(r"Wrong password|Can not open encrypted archive", salida, re.I):
             return False, []
-        raise ErrorDescompresion(_traducir_error(salida))
+        raise _error(salida)
     entradas, actual = [], {}
     # Tras "----------" vienen los archivos, separados por líneas en blanco.
     for linea in salida.split("----------", 1)[-1].splitlines() + [""]:
@@ -213,7 +227,7 @@ def buscar_contrasena(archivo: Path, contrasenas: list[str]) -> str | None:
             if codigo == 0:
                 return otra
         break
-    raise ErrorDescompresion(tr("La contraseña no es correcta (o no está en tu lista de contraseñas)"))
+    raise ContrasenaNecesaria(tr("La contraseña no es correcta (o no está en tu lista de contraseñas)"))
 
 
 # --------------------------------------------------------------------------------------
@@ -277,7 +291,7 @@ def _extraer(archivo: Path, carpeta: Path, contrasena: str | None,
         proceso.wait()
         raise
     if codigo != 0:
-        raise ErrorDescompresion(_traducir_error(salida.decode("utf-8", errors="replace")))
+        raise _error(salida.decode("utf-8", errors="replace"))
 
 
 def _sin_repetir(ruta: Path) -> Path:

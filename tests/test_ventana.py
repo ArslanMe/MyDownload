@@ -446,6 +446,12 @@ def test_capturador_volumenes_y_ya_en_lista(ventana, servidor):
     panel.anadir_marcados()
     nuevas = {ventana.descargas[i].nombre: i for i in set(ventana.descargas) - antes}
     assert sorted(nuevas) == ["f20000.bin", "f30000.bin", "vol.part1.rar", "vol.part2.rar"]
+    # Del capturador llegan "Sin empezar" (y seleccionadas): no arrancan hasta «Iniciar».
+    QApplication.processEvents()
+    assert {ventana.descargas[i].estado for i in nuevas.values()} == {"preparada"}
+    assert estado(ventana, nuevas["vol.part1.rar"]) == "Sin empezar"
+    assert ventana.accion_iniciar.isEnabled()
+    ventana.accion_iniciar.trigger()
     bueno, malo = nuevas["f20000.bin"], nuevas["f30000.bin"]
     esperar(lambda: all(ventana.descargas[i].estado in ("completada", "error")
                         for i in nuevas.values()))
@@ -559,8 +565,13 @@ def test_pedido_de_la_extension_con_sesion(ventana, servidor):
     assert pagina in guardado and "sesion=abc" not in guardado
 
 
-def test_pedido_de_capturar_va_al_capturador(ventana, servidor):
+def test_pedido_de_capturar_va_al_capturador(ventana, servidor, monkeypatch):
     from descargador.puente import EnlaceRecibido, Pedido
+    from descargador.ui import hilo_capturador
+
+    # Sin internet: la comprobación de cada enlace (que con YouTube preguntaría a la web)
+    # se sustituye por una que contesta al momento.
+    monkeypatch.setattr(hilo_capturador, "comprobar", lambda enlace: enlace)
 
     urls = [f"{servidor.base}/doc.pdf", f"{servidor.base}/menu", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"]
     ventana.al_recibir_pedido(Pedido("capturar", [EnlaceRecibido(u) for u in urls], "Mi página"))
@@ -572,6 +583,7 @@ def test_pedido_de_capturar_va_al_capturador(ventana, servidor):
     # La página del menú no es descargable: se queda fuera.
     nombres = sorted(paquete.child(i).text(0) for i in range(paquete.childCount()))
     assert len(nombres) == 2 and "doc.pdf" in nombres
+    esperar(lambda: not ventana.capturador.hilos)   # que no quede ningún hilo trabajando
     ventana.capturador.vaciar()
 
 
@@ -671,3 +683,52 @@ def test_descomprimir_a_mano_y_error(ventana, web_de_archivos):
     assert estado(ventana, id_roto) == "Completado · error al descomprimir"
     item = ventana.tabla.item(ventana._fila_de(id_roto), vp.COL_ESTADO)
     assert item.toolTip()                                          # el motivo, al pasar el ratón
+
+
+@pytest.mark.skipif(__import__("descargador.motor.descomprimir", fromlist=["x"]).buscar_7z() is None,
+                    reason="hace falta 7-Zip")
+def test_pide_la_contrasena_y_la_guarda(ventana, web_de_archivos, monkeypatch):
+    from descargador.ui import contrasena as dlg
+    from test_descomprimir import comprimir
+
+    carpeta_web, base = web_de_archivos
+    comprimir(carpeta_web / "secreto.7z", {"dentro.txt": b"hola"}, "-psuperclave", "-mhe=on")
+    QSettings().setValue(vp.AJUSTE_CONTRASENAS, "otra")
+    respuestas = ["mala", "superclave"]          # primero se equivoca; luego acierta
+    pedidas = []
+
+    def contestar(dialogo):
+        pedidas.append("incorrecta" if "no es correcta" in dialogo.findChild(
+            __import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel).text() else "primera")
+        dialogo.campo.setText(respuestas.pop(0))
+        return dlg.DialogoContrasena.Accepted
+    monkeypatch.setattr(dlg.DialogoContrasena, "exec", contestar)
+    ventana.show()                                   # mirando la ventana: la pide en seguida
+    id_ = descargar(ventana, f"{base}/secreto.7z")
+    esperar(lambda: ventana.descargas[id_].descompresion == "hecho", segundos=30)
+    assert pedidas == ["primera", "incorrecta"]
+    assert (ventana.carpeta / "dentro.txt").read_bytes() == b"hola"
+    # La buena se guarda en la lista (la mala, no).
+    assert QSettings().value(vp.AJUSTE_CONTRASENAS, type=str).splitlines() == ["otra", "superclave"]
+
+
+def test_calidad_de_cada_video_antes_de_iniciar(ventana):
+    from descargador.motor.descarga import buscar_formato
+    formato = buscar_formato("720p")
+    for n in (1, 2):
+        ventana._encolar(f"vídeo {n}", f"https://www.youtube.com/watch?v=video{n}xxxxx",
+                         ventana.carpeta, formato, es_video=True, empezar=False)
+    uno, dos = sorted(ventana.descargas)[-2:]
+    assert not ventana.hilos and not ventana.cola           # ninguna ha empezado
+    assert estado(ventana, uno) == "Sin empezar"
+    # Al primero, 1080p; al segundo, solo audio.
+    for id_, clave in ((uno, "1080p"), (dos, "mp3")):
+        ventana.tabla.clearSelection()
+        ventana.tabla.selectRow(ventana._fila_de(id_))
+        assert ventana.accion_calidad.isEnabled()
+        accion = next(a for a in ventana.accion_calidad.menu().actions()
+                      if a.text() == buscar_formato(clave).nombre)
+        accion.trigger()
+    assert ventana.descargas[uno].formato == "1080p" and ventana.descargas[dos].formato == "mp3"
+    assert ventana.tabla.item(ventana._fila_de(dos), vp.COL_FORMATO).text() == "Solo audio (MP3)"
+    assert ventana.accion_iniciar.isEnabled() and not ventana.hilos  # siguen esperando «Iniciar»

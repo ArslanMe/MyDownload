@@ -18,10 +18,12 @@ from functools import cache, lru_cache
 from pathlib import Path
 from typing import Callable
 
+from urllib.error import HTTPError
+
 from yt_dlp import YoutubeDL
 from yt_dlp.extractor import gen_extractor_classes
 
-from descargador.motor import archivo, huellas
+from descargador.motor import archivo, huellas, paginas
 from descargador.motor.limitador import LIMITADOR
 from descargador.idioma import N_, tr
 
@@ -33,7 +35,7 @@ class Progreso:
     Así la interfaz no depende de los nombres internos de yt-dlp ("downloaded_bytes",
     "total_bytes_estimate"...). Si yt-dlp los cambia, solo hay que tocar este archivo.
     """
-    estado: str                 # "descargando" o "procesando"
+    estado: str                 # "descargando", "procesando" o "aviso" (el aviso, en "parte")
     titulo: str
     parte: str                  # "vídeo", "audio" o "" (cuando viene todo junto)
     porcentaje: float | None    # 0-100, o None si no se sabe el tamaño total
@@ -191,7 +193,13 @@ def descargar(url: str, carpeta: Path, formato: Formato,
 
     if not es_sitio_de_video(url):
         # No es una web de vídeo conocida: nos conectamos y miramos QUÉ nos devuelve.
-        respuesta = archivo.abrir(url, sesion=sesion)
+        respuesta = _abrir(url, sesion)
+        if archivo.es_pagina_web(respuesta) and (directo := _boton_de_la_pagina(respuesta)):
+            # Una página de descarga (MediaFire...): bajamos el archivo de su botón, con
+            # la página como Referer (algunas webs lo exigen). Las cookies de la página
+            # solo siguen si el archivo está en el MISMO servidor (ver Sesion.para).
+            sesion = archivo.Sesion(respuesta.url, sesion.cookies).para(respuesta.url, directo)
+            url, respuesta = directo, _abrir(directo, sesion)
         if not archivo.es_pagina_web(respuesta):
             # Es un archivo: lo bajamos nosotros, con varias conexiones si se puede.
             def traducir(nombre, hecho, total, velocidad, activas, trozos):
@@ -213,6 +221,26 @@ def descargar(url: str, carpeta: Path, formato: Formato,
                                 "usa la pestaña «Capturador de enlaces»")) from error
         raise
     return _verificar(ruta, huella_esperada, avisar)
+
+
+def _abrir(url: str, sesion: archivo.Sesion):
+    """archivo.abrir, pero con un mensaje claro si Cloudflare pide comprobar que eres una
+    persona (eso no se arregla reintentando: ver paginas.py)."""
+    try:
+        return archivo.abrir(url, sesion=sesion)
+    except HTTPError as error:
+        if paginas.es_comprobacion_cloudflare(error):
+            raise paginas.error_cloudflare() from error
+        raise
+
+
+def _boton_de_la_pagina(respuesta) -> str | None:
+    """Lee la página (sin cerrarla si no hay botón: yt-dlp la volverá a pedir) y devuelve
+    el enlace de su botón de descarga, si lo tiene."""
+    codificacion = respuesta.headers.get_content_charset() or "utf-8"
+    html = respuesta.read(5 * 1024 * 1024).decode(codificacion, errors="replace")
+    respuesta.close()
+    return paginas.enlace_directo(respuesta.url, html)
 
 
 NO_COINCIDE = N_("La suma de comprobación no coincide")
@@ -247,7 +275,8 @@ _DEFINITIVOS = re.compile(
     r"|suma de comprobación no coincide"
     r"|Private video|video is private|has been removed|no longer available|Ya existe"
     # Los mismos mensajes nuestros, con el programa en inglés (ver recursos/idiomas/en.json).
-    r"|web page with no video|checksum does not match|already exists")
+    r"|web page with no video|checksum does not match|already exists"
+    r"|Cloudflare")
 
 
 def es_error_definitivo(mensaje: str) -> bool:
@@ -426,16 +455,22 @@ def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
     if not formato.solo_audio:
         # Si hubo que unir vídeo y audio (o el vídeo no era MP4), el resultado será MP4.
         opciones["merge_output_format"] = "mp4"
-    with YoutubeDL(opciones) as ydl:
-        # extract_info(download=True) descarga igual que download(), pero además devuelve
-        # la información del vídeo, que incluye la ruta del archivo final (tras unir,
-        # convertir...). La necesitamos para "Abrir archivo".
-        if info_prefabricada is None:
-            info = ydl.extract_info(url, download=True)
-        else:
-            # Solo para las pruebas: la información del vídeo (con subtítulos y miniatura)
-            # ya hecha a mano, sin preguntar a ninguna web. yt-dlp la procesa igual.
-            info = ydl.process_ie_result(info_prefabricada, download=True)
+    if opciones.get("writesubtitles"):
+        # Un segundo entre subtítulo y subtítulo: YouTube corta (error 429) a quien pide
+        # muchos seguidos, sobre todo los automáticos traducidos.
+        opciones["sleep_interval_subtitles"] = 1
+    try:
+        info = _ejecutar_yt_dlp(opciones, url, info_prefabricada)
+    except Exception as error:
+        if not (opciones.get("writesubtitles") and _ERROR_SUBTITULOS.search(str(error))):
+            raise
+        # Fallaron SOLO los subtítulos (p. ej. YouTube no deja bajar los automáticos
+        # traducidos). Mejor el vídeo sin subtítulos que nada: repetimos sin ellos y lo
+        # avisamos (la interfaz lo muestra en la fila).
+        al_progresar(Progreso("aviso", "", tr("Sin subtítulos: {motivo}",
+                                              motivo=_motivo(error)), None, None))
+        _quitar_subtitulos(opciones)
+        info = _ejecutar_yt_dlp(opciones, url, info_prefabricada)
     ruta = None
     descargas = (info or {}).get("requested_downloads") or []
     if descargas and descargas[0].get("filepath"):
@@ -444,6 +479,36 @@ def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
     # ya no hacen falta.
     notas.unlink(missing_ok=True)
     return ruta
+
+
+# "Unable to download video subtitles for 'es': HTTP Error 429", o un fallo al
+# incrustarlos con FFmpeg ("EmbedSubtitle", "Embedding subtitles"...).
+_ERROR_SUBTITULOS = re.compile(r"(?i)subtitle")
+
+
+def _ejecutar_yt_dlp(opciones: dict, url: str, info_prefabricada: dict | None) -> dict:
+    with YoutubeDL(opciones) as ydl:
+        # extract_info(download=True) descarga igual que download(), pero además devuelve
+        # la información del vídeo, que incluye la ruta del archivo final (tras unir,
+        # convertir...). La necesitamos para "Abrir archivo".
+        if info_prefabricada is None:
+            return ydl.extract_info(url, download=True)
+        # Solo para las pruebas: la información del vídeo (con subtítulos y miniatura)
+        # ya hecha a mano, sin preguntar a ninguna web. yt-dlp la procesa igual.
+        return ydl.process_ie_result(info_prefabricada, download=True)
+
+
+def _quitar_subtitulos(opciones: dict) -> None:
+    for clave in ("writesubtitles", "writeautomaticsub", "subtitleslangs", "sleep_interval_subtitles"):
+        opciones.pop(clave, None)
+    opciones["postprocessors"] = [p for p in opciones.get("postprocessors", [])
+                                  if p["key"] not in ("FFmpegEmbedSubtitle", "FFmpegSubtitlesConvertor")]
+
+
+def _motivo(error: Exception) -> str:
+    """La última parte útil de un error de yt-dlp: "HTTP Error 429: Too Many Requests"."""
+    texto = str(error).replace("ERROR: ", "").strip().splitlines()[0]
+    return texto.rsplit(": ", 2)[-2] + ": " + texto.rsplit(": ", 1)[-1] if texto.count(": ") >= 2 else texto
 
 
 def descartar_parcial(url: str, carpeta: Path) -> bool:

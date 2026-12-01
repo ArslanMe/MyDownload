@@ -19,6 +19,7 @@ ARCHIVO = CARPETA_DATOS / "descargas.json"
 
 # Estados posibles de una descarga y el texto que ve el usuario.
 ESTADOS = {
+    "preparada": N_("Sin empezar"),   # añadida desde el capturador: espera a «Iniciar»
     "en_cola": N_("En cola"),
     "activa": N_("Conectando…"),
     "completada": N_("Completado"),
@@ -64,6 +65,9 @@ class Descarga:
     # "descomprimiendo", "hecho" o "error". El detalle: dónde quedó, o qué falló.
     descompresion: str = ""
     descompresion_detalle: str = ""
+    # Algo que conviene saber aunque la descarga saliera bien (p. ej. "Sin subtítulos:
+    # HTTP Error 429"): se ve con un ⚠ en el estado y, al pasar el ratón, el motivo.
+    aviso: str = ""
 
 
 def cargar() -> list[Descarga]:

@@ -59,7 +59,7 @@ Private or deleted videos in the playlist are skipped automatically.
 In **Tools → Options → Videos**:
 
 - **Use the session from**: the program uses your browser's session (its *cookies*) to download age-restricted videos, private videos you have access to, or members-only videos. It also makes YouTube ask "confirm you're not a bot" less often. It works best with **Firefox**; with Chrome and Edge you must close the browser first, and sometimes Windows does not allow reading their cookies.
-- **Download subtitles**: in the languages you type (for example `es,en`). If a video has no real subtitles, the automatic ones are used.
+- **Download subtitles**: in the languages you type (for example `es,en`). If a video has no real subtitles, the automatic ones are used. If YouTube does not allow downloading the subtitles (it happens often with translated automatic ones: "error 429"), **the video is downloaded anyway without them** and the status shows a ⚠: hover over it to see why.
 - **Embed them in the video**: they go inside the MP4 as a track you turn on in the player. If you uncheck it, they are saved as an `.srt` file next to the video.
 - **Use the thumbnail as cover art**: the video image becomes the cover (also in MP3s), and the title and author are saved inside the file.
 
@@ -71,7 +71,12 @@ Paste the direct link of a file (for example `https://web.com/program.exe`). The
 - **Never overwrites** a file you already have: if it exists, it adds ` (1)`.
 - Downloads the file **in pieces through several connections at once** if the server allows it, which is usually much faster.
 
-If you paste the link of a **web page** (not a file), the program looks for a video in it. To see all the files it contains, use the **Link grabber**.
+If you paste the link of a **web page** (not a file):
+
+- If it is a **download page** (for example, the page of a **MediaFire** file, with its *Download* button), the program finds the button and downloads **the file it points to**. There is no need to look for the "more direct" link.
+- Otherwise, it looks for a video in it. To see all the files it contains, use the **Link grabber**.
+
+Some websites are protected by **Cloudflare** and sometimes ask to verify in the browser that you are human; a program cannot pass that check. Descargador then tells you: open it in the browser and use the **extension** (right-click the download button → *Download link with Descargador*).
 
 ## Link grabber
 
@@ -81,6 +86,9 @@ The **Link grabber** tab lets you see **everything that can be downloaded** on a
 2. A **package** appears with its files and videos: type, size, server and whether it is **online** (checked without downloading them).
 3. Check what you want (the package checkbox checks or unchecks everything).
 4. Press **Add checked to downloads**.
+5. In the **Downloads** tab they appear as **Not started** (and selected). If you want, change the quality of each video: right-click → **Quality** (or **Specific formats…** for one). Then press **Start** on the toolbar (with nothing selected, it starts all the ones not started).
+
+If you prefer them to start right away, check **Start downloading right away**, next to the add button.
 
 **Views panel** (on the right): checkboxes by **file type**, **server** and **availability**, with their count. What you uncheck is hidden and **is not added** to downloads.
 
@@ -106,6 +114,7 @@ When an **archive** (`.zip`, `.rar`, `.7z`, `.tar`, `.tar.gz`…) finishes downl
 - **Status:** *Extracting… 45%*, and when done **"Completed · extracted"**. If it fails, **"extraction error"**; hover the mouse over it to see why (wrong password, missing parts, damaged archive…).
 - **Manually:** right-click → **Extract** (also when the automatic option is off, or to do it again).
 - **Passwords:** in **Options → Extract** you can write your usual passwords, one per line. They are tried automatically, one by one. They are stored unencrypted on this computer.
+- **If it is password-protected and none in your list works**, the program **asks you** for it (if you are looking at the window; if it is in the tray, it notifies you and the status says "password needed": press **Extract** to type it). If it is correct and you leave the checkbox checked, **it is saved** in your list for next time.
 - **Delete the archives** when everything went well: optional (off by default). If they are deleted, *Open file* opens what was extracted.
 
 All of this can be changed in **Options → Extract**.

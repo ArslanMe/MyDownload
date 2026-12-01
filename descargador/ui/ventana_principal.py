@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from PySide6.QtCore import QSettings, QSize, Qt, QThread, QTimer, QUrl
+from PySide6.QtCore import QItemSelectionModel, QSettings, QSize, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -96,6 +97,7 @@ from descargador.motor.descomprimir import (
     partes_de,
 )
 from descargador.ui.ayuda import DialogoAyuda
+from descargador.ui.contrasena import DialogoContrasena
 from descargador.ui.hilo_descompresion import HiloDescompresion
 from descargador.ui.extension import DialogoExtension
 from descargador.ui.puente import PuenteQt
@@ -466,6 +468,19 @@ class VentanaPrincipal(QMainWindow):
             tr("Volver a poner en cola las descargas con error, canceladas o detenidas.\n"
             "Si el servidor lo permite, siguen por donde iban en vez de empezar de cero."))
         self.accion_reintentar.triggered.connect(self.reintentar_seleccion)
+        self.accion_iniciar = QAction(icono(QStyle.SP_MediaPlay), tr("Iniciar"), self)
+        self.accion_iniciar.setToolTip(tr("Empezar las descargas «Sin empezar» seleccionadas "
+                                          "(si no hay ninguna seleccionada, todas)"))
+        self.accion_iniciar.triggered.connect(self.iniciar_seleccion)
+        # "Calidad ▸": cambiar la calidad de los vídeos que aún no han empezado.
+        self.accion_calidad = QAction(tr("Calidad"), self)
+        menu_calidad = QMenu(self)
+        for formato_ in FORMATOS:
+            menu_calidad.addAction(tr(formato_.nombre),
+                                   lambda f=formato_: self.cambiar_calidad(f))
+        menu_calidad.addSeparator()
+        menu_calidad.addAction(tr("Formatos concretos…"), self.formatos_de_seleccion)
+        self.accion_calidad.setMenu(menu_calidad)
 
         self.accion_cancelar = QAction(icono(QStyle.SP_BrowserStop), tr("Cancelar"), self)
         self.accion_cancelar.setToolTip(tr("Detener las descargas seleccionadas"))
@@ -536,7 +551,9 @@ class VentanaPrincipal(QMainWindow):
         menu = self.menuBar().addMenu(tr("&Descargas"))
         for accion in (self.accion_ver_progreso, self.accion_huella, self.accion_descomprimir,
                        self.accion_abrir_archivo,
-                       self.accion_abrir_contenedora, self.accion_copiar_enlace, None, self.accion_reintentar, self.accion_cancelar, self.accion_quitar, None,
+                       self.accion_abrir_contenedora, self.accion_copiar_enlace, None,
+                       self.accion_iniciar, self.accion_calidad, self.accion_reintentar,
+                       self.accion_cancelar, self.accion_quitar, None,
                        self.accion_pausar, self.accion_limitar, self.accion_programador):
             menu.addSeparator() if accion is None else menu.addAction(accion)
         menu = self.menuBar().addMenu(tr("&Herramientas"))
@@ -565,6 +582,7 @@ class VentanaPrincipal(QMainWindow):
         barra = self.addToolBar(tr("Acciones"))
         barra.setMovable(False)
         barra.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)  # icono + texto
+        barra.addAction(self.accion_iniciar)
         barra.addAction(self.accion_reintentar)
         barra.addAction(self.accion_cancelar)
         barra.addAction(self.accion_quitar)
@@ -589,7 +607,8 @@ class VentanaPrincipal(QMainWindow):
         self.tabla.addActions([self.accion_ver_progreso, self.accion_huella, self.accion_descomprimir,
                                self.accion_abrir_archivo,
                                self.accion_abrir_contenedora,
-                               self.accion_copiar_enlace, separador, self.accion_reintentar,
+                               self.accion_copiar_enlace, separador, self.accion_iniciar,
+                               self.accion_calidad, self.accion_reintentar,
                                self.accion_cancelar, self.accion_quitar])
 
         self._actualizar_acciones()
@@ -638,12 +657,65 @@ class VentanaPrincipal(QMainWindow):
             return "lista"
         return None
 
+    def iniciar_seleccion(self) -> None:
+        """«Iniciar»: las "Sin empezar" seleccionadas pasan a la cola (sin selección, todas)."""
+        seleccionadas = self._ids_seleccionados()
+        ids = [i for i in (seleccionadas or list(self.descargas))
+               if self.descargas[i].estado == "preparada"]
+        for id_descarga in ids:
+            self._cambiar_estado(id_descarga, "en_cola")
+            self.cola[id_descarga] = self.descargas[id_descarga]
+        self._arrancar_siguientes()
+
+    def _calidad_cambiable(self, id_descarga: int) -> bool:
+        """¿Se le puede cambiar la calidad? Solo a vídeos que aún no han empezado."""
+        d = self.descargas[id_descarga]
+        return (not d.directo and d.es_video is not False and id_descarga not in self.hilos
+                and d.estado in ("preparada", "en_cola"))
+
+    def cambiar_calidad(self, formato: Formato) -> None:
+        for id_descarga in self._ids_seleccionados():
+            if self._calidad_cambiable(id_descarga):
+                d = self.descargas[id_descarga]
+                d.formato, d.formato_propio, d.formato_nombre = formato.id, "", ""
+                self._poner_formato(id_descarga)
+        self.temporizador_guardado.start()
+
+    def formatos_de_seleccion(self) -> None:
+        """"Formatos concretos…" de UN vídeo sin empezar: el mismo diálogo de Formatos…"""
+        ids = [i for i in self._ids_seleccionados() if self._calidad_cambiable(i)]
+        if len(ids) != 1:
+            self.statusBar().showMessage(tr("Selecciona un solo vídeo sin empezar"), 4000)
+            return
+        id_descarga = ids[0]
+
+        def al_elegir(titulo: str, formato: Formato) -> None:
+            d = self.descargas.get(id_descarga)
+            if d is None or not self._calidad_cambiable(id_descarga):
+                return
+            d.formato, d.formato_propio, d.formato_nombre = formato.id, formato.selector, formato.nombre
+            self._poner_formato(id_descarga)
+            self.temporizador_guardado.start()
+        self._consultar_formatos(self.descargas[id_descarga].url, al_elegir)
+
+    def _texto_formato(self, d: Descarga) -> str:
+        if d.directo:
+            return TEXTO_ARCHIVO
+        if d.formato_propio:
+            return d.formato_nombre
+        return tr(buscar_formato(d.formato).nombre)
+
+    def _poner_formato(self, id_descarga: int) -> None:
+        fila = self._fila_de(id_descarga)
+        if fila is not None:
+            self.tabla.item(fila, COL_FORMATO).setText(self._texto_formato(self.descargas[id_descarga]))
+
     def reintentar_seleccion(self) -> None:
         for id_descarga in self._ids_seleccionados():
             d = self.descargas[id_descarga]
             if d.estado not in REINTENTABLES or id_descarga in self.hilos:
                 continue
-            d.mensaje = ""
+            d.mensaje = d.aviso = ""
             d.reintentos = 0                       # a mano: el contador vuelve a empezar
             self.reintentar_en.pop(id_descarga, None)
             self._cambiar_estado(id_descarga, "en_cola")
@@ -714,6 +786,8 @@ class VentanaPrincipal(QMainWindow):
         """Llega del capturador: lista de (Enlace, subcarpeta). Los vídeos usan la
         calidad elegida ahora mismo en el desplegable de la pestaña Descargas."""
         formato = self.selector_formato.currentData()
+        empezar = self.capturador.empezar_ya.isChecked()
+        antes = set(self.descargas)
         self.tabla.setUpdatesEnabled(False)
         try:
             for enlace, subcarpeta in seleccion:
@@ -724,11 +798,25 @@ class VentanaPrincipal(QMainWindow):
                 nombre = Path(enlace.nombre).name if enlace.carpeta_relativa else enlace.nombre
                 self._encolar(nombre, enlace.url, carpeta, formato,
                               directo=not enlace.es_video_web, es_video=enlace.es_video_web,
-                              huella=enlace.huella)
+                              huella=enlace.huella, empezar=empezar)
         finally:
             self.tabla.setUpdatesEnabled(True)
         self.pestanas.setCurrentIndex(0)  # mostramos la pestaña Descargas
-        self.statusBar().showMessage(tr('{n} enlace(s) añadido(s) a la cola', n=len(seleccion)), 5000)
+        if empezar:
+            self.statusBar().showMessage(tr('{n} enlace(s) añadido(s) a la cola', n=len(seleccion)), 5000)
+            return
+        # Sin empezar: las dejamos seleccionadas, listas para «Calidad» e «Iniciar».
+        nuevas = set(self.descargas) - antes
+        self.tabla.clearSelection()
+        for id_descarga in nuevas:
+            fila = self._fila_de(id_descarga)
+            if fila is not None:
+                self.tabla.selectionModel().select(
+                    self.tabla.model().index(fila, 0),
+                    QItemSelectionModel.Select | QItemSelectionModel.Rows)
+        self.statusBar().showMessage(
+            tr("{n} descarga(s) sin empezar: elige la calidad si quieres (botón derecho → Calidad) "
+               "y pulsa «Iniciar»", n=len(nuevas)), 15000)
 
     # ---- Extensión del navegador ----
 
@@ -844,15 +932,21 @@ class VentanaPrincipal(QMainWindow):
 
     def _encolar(self, nombre: str, url: str, carpeta: Path, formato: Formato,
                  directo: bool = False, es_video: bool | None = None, huella: str = "",
-                 referer: str = "", cookies: str = "") -> None:
-        """Añade una fila "En cola" y, si hay hueco, la arranca enseguida."""
+                 referer: str = "", cookies: str = "", empezar: bool = True) -> None:
+        """Añade una fila "En cola" y, si hay hueco, la arranca enseguida. Con
+        empezar=False queda "Sin empezar" hasta que el usuario pulse «Iniciar»."""
         d = Descarga(url=url, nombre=nombre, carpeta=str(carpeta), formato=formato.id,
                      directo=directo, es_video=es_video, huella=huella, referer=referer)
         if formato.id.startswith("propio"):     # un formato concreto de "Formatos…"
             d.formato_propio, d.formato_nombre = formato.selector, formato.nombre
+        if not empezar:
+            d.estado = "preparada"
         id_descarga = self._agregar(d)
         if cookies:
             self.cookies[id_descarga] = cookies
+        if not empezar:
+            self._actualizar_acciones()
+            return
         self.cola[id_descarga] = d
         self._arrancar_siguientes()
 
@@ -903,6 +997,9 @@ class VentanaPrincipal(QMainWindow):
             return  # no pisamos el "Cancelando…" con avisos que ya venían de camino
 
         d = self.descargas[id_descarga]
+        if p.estado == "aviso":
+            d.aviso = p.parte      # se muestra al terminar (ver _texto_estado)
+            return
         if p.titulo and p.titulo != d.nombre:
             d.nombre = p.titulo
             self.tabla.item(fila, COL_NOMBRE).setText(p.titulo)
@@ -1455,13 +1552,7 @@ class VentanaPrincipal(QMainWindow):
         self.tabla.setItem(fila, COL_NOMBRE, item_nombre)
         self.celdas[id_descarga] = item_nombre
 
-        if d.directo:
-            texto_formato = TEXTO_ARCHIVO
-        elif d.formato_propio:
-            texto_formato = d.formato_nombre
-        else:
-            texto_formato = buscar_formato(d.formato).nombre
-        self._poner(fila, COL_FORMATO, texto_formato)
+        self._poner(fila, COL_FORMATO, self._texto_formato(d))
         self._poner(fila, COL_TAMANO, formatear_tamano(d.tamano), d.tamano or -1)
         self._poner(fila, COL_ANADIDO, formatear_fecha(d.anadido), d.anadido)
 
@@ -1490,6 +1581,8 @@ class VentanaPrincipal(QMainWindow):
         if fila is not None:
             item = self.tabla.item(fila, COL_ESTADO)
             item.setText(self._texto_estado(d))
+            if estado == "completada":
+                item.setToolTip(d.aviso)
             item.setToolTip(d.mensaje)    # el detalle del error al pasar el ratón
             self.tabla.item(fila, COL_VELOCIDAD).setText("—")
             self.tabla.item(fila, COL_RESTANTE).setText("—")
@@ -1604,19 +1697,29 @@ class VentanaPrincipal(QMainWindow):
         if not url:
             self.statusBar().showMessage(tr("Pega primero el enlace de un vídeo"), 3000)
             return
+        carpeta = self.carpeta
+
+        def al_elegir(titulo: str, formato: Formato) -> None:
+            if self.campo_url.text().strip() == url:
+                self.campo_url.clear()
+            self._encolar(titulo, url, carpeta, formato, es_video=True)
+        self._consultar_formatos(url, al_elegir)
+
+    def _consultar_formatos(self, url: str, al_elegir) -> None:
+        """Pregunta a yt-dlp los formatos de `url` (en otro hilo), los muestra y llama a
+        al_elegir(título, Formato) con el que elija el usuario."""
         if self.hilo_formatos is not None:
             return   # ya hay una consulta en marcha
         self.boton_formatos.setEnabled(False)
         self.statusBar().showMessage(tr("Consultando los formatos del vídeo…"))
-        carpeta = self.carpeta
         self.hilo_formatos = HiloFormatos(url)
         self.hilo_formatos.listo.connect(
-            lambda titulo, formatos: self._al_listar_formatos(url, carpeta, titulo, formatos))
+            lambda titulo, formatos: self._al_listar_formatos(titulo, formatos, al_elegir))
         self.hilo_formatos.fallido.connect(self._al_fallar_formatos)
         self.hilo_formatos.finished.connect(self._al_terminar_formatos)
         self.hilo_formatos.start()
 
-    def _al_listar_formatos(self, url: str, carpeta: Path, titulo: str, formatos: list) -> None:
+    def _al_listar_formatos(self, titulo: str, formatos: list, al_elegir) -> None:
         self.statusBar().clearMessage()
         if self.cerrando:
             return
@@ -1626,10 +1729,7 @@ class VentanaPrincipal(QMainWindow):
         dialogo = DialogoFormatos(titulo, formatos, self)
         if dialogo.exec() != DialogoFormatos.Accepted or dialogo.elegido() is None:
             return
-        formato = formato_elegido(dialogo.elegido())
-        if self.campo_url.text().strip() == url:
-            self.campo_url.clear()
-        self._encolar(titulo, url, carpeta, formato, es_video=True)
+        al_elegir(titulo, formato_elegido(dialogo.elegido()))
 
     def _al_fallar_formatos(self, mensaje: str) -> None:
         self.statusBar().clearMessage()
@@ -1760,6 +1860,8 @@ class VentanaPrincipal(QMainWindow):
             return texto
         if d.verificada:
             texto += " ✓"
+        if d.aviso:
+            texto += " ⚠"
         id_descarga = next((i for i, otra in self.descargas.items() if otra is d), None)
         match d.descompresion:
             case "esperando":
@@ -1771,6 +1873,8 @@ class VentanaPrincipal(QMainWindow):
                 texto += tr(" · descomprimido")
             case "error":
                 texto += tr(" · error al descomprimir")
+            case "contrasena":
+                texto += tr(" · necesita contraseña")
         return texto
 
     # ---- Descomprimir al terminar ----
@@ -1794,9 +1898,13 @@ class VentanaPrincipal(QMainWindow):
             return [id_descarga]
         return [i for i, d in self.descargas.items() if clave(d) == propia]
 
-    def _descomprimir_si_toca(self, id_descarga: int, a_mano: bool = False) -> None:
+    def _descomprimir_si_toca(self, id_descarga: int, a_mano: bool = False,
+                              contrasena: str = "", guardar: bool = False) -> None:
         """Al completarse una descarga: si es un comprimido y ya están TODAS sus partes,
-        se descomprime; si faltan partes por bajar, queda "esperando"."""
+        se descomprime; si faltan partes por bajar, queda "esperando".
+
+        `contrasena`: una que acaba de escribir el usuario (se prueba la primera); si
+        funciona y `guardar` es True, se añade a su lista (ver _al_descomprimir)."""
         d = self.descargas[id_descarga]
         if not d.ruta or not es_comprimido(Path(d.ruta).name):
             return
@@ -1813,10 +1921,16 @@ class VentanaPrincipal(QMainWindow):
             return
         if str(primero) in self.descompresiones:
             return       # ya se está descomprimiendo (lo pidió otra de sus partes)
-        hilo = HiloDescompresion(primero, self._opciones_descompresion())
+        opciones = self._opciones_descompresion()
+        if contrasena:
+            opciones.contrasenas.insert(0, contrasena)
+        hilo = HiloDescompresion(primero, opciones)
         hilo.progreso.connect(lambda p, g=grupo: self._al_progresar_descompresion(g, p))
-        hilo.terminado.connect(lambda r, g=grupo: self._al_descomprimir(g, r))
+        hilo.terminado.connect(lambda r, g=grupo, c=contrasena if guardar else "":
+                               self._al_descomprimir(g, r, c))
         hilo.fallido.connect(lambda m, g=grupo: self._marcar_descompresion(g, "error", m, avisar=True))
+        hilo.falta_contrasena.connect(
+            lambda m, g=grupo, otra=bool(contrasena): self._falta_contrasena(g, m, otra))
         hilo.finished.connect(lambda c=str(primero): self.descompresiones.pop(c).deleteLater())
         self.descompresiones[str(primero)] = hilo
         self._marcar_descompresion(grupo, "descomprimiendo", "")
@@ -1847,7 +1961,36 @@ class VentanaPrincipal(QMainWindow):
                 self.porcentaje_descompresion[i] = porcentaje
                 self._repintar_estado(i)
 
-    def _al_descomprimir(self, grupo: list[int], resultado) -> None:
+    def _falta_contrasena(self, grupo: list[int], mensaje: str, probada: bool) -> None:
+        """Lleva contraseña y no la tenemos. Si estás mirando la ventana, te la pedimos ya;
+        si no (está en la bandeja), te avisamos y queda "necesita contraseña" hasta que
+        pulses «Descomprimir»."""
+        self._marcar_descompresion(grupo, "contrasena", mensaje)
+        if not grupo or grupo[0] not in self.descargas:
+            return
+        if self.isVisible() and not self.isMinimized():
+            # singleShot(0): después de terminar de atender esta señal (el diálogo espera).
+            QTimer.singleShot(0, lambda: self._pedir_contrasena(grupo[0], incorrecta=probada))
+        elif self.bandeja is not None:
+            self.bandeja.avisar(tr("Hace falta una contraseña"),
+                                tr("{nombre}: abre el Descargador y pulsa «Descomprimir».",
+                                   nombre=self.descargas[grupo[0]].nombre))
+
+    def _pedir_contrasena(self, id_descarga: int, incorrecta: bool = False) -> None:
+        d = self.descargas.get(id_descarga)
+        if d is None:
+            return
+        dialogo = DialogoContrasena(Path(d.ruta).name, incorrecta, self)
+        if dialogo.exec() == DialogoContrasena.Accepted and dialogo.contrasena():
+            self._descomprimir_si_toca(id_descarga, a_mano=True, contrasena=dialogo.contrasena(),
+                                       guardar=dialogo.guardar.isChecked())
+
+    def _al_descomprimir(self, grupo: list[int], resultado, guardar_contrasena: str = "") -> None:
+        # La contraseña que escribiste funcionó (era la que se usó): a tu lista, si querías.
+        if guardar_contrasena and resultado.contrasena == guardar_contrasena:
+            lista = self.ajustes.value(AJUSTE_CONTRASENAS, "", type=str).splitlines()
+            if guardar_contrasena not in lista:
+                self.ajustes.setValue(AJUSTE_CONTRASENAS, "\n".join([*lista, guardar_contrasena]))
         borrados = {str(p) for p in resultado.borrados}
         for i in grupo:
             d = self.descargas.get(i)
@@ -1864,7 +2007,7 @@ class VentanaPrincipal(QMainWindow):
         d = self.descargas[id_descarga]
         item = self.tabla.item(fila, COL_ESTADO)
         item.setText(self._texto_estado(d))
-        item.setToolTip(d.descompresion_detalle or d.mensaje)
+        item.setToolTip(d.descompresion_detalle or d.aviso or d.mensaje)
 
     def comprobar_huella(self) -> None:
         d = self._seleccionada()
@@ -1895,6 +2038,9 @@ class VentanaPrincipal(QMainWindow):
         reintentables = [i for i in ids
                          if self.descargas[i].estado in REINTENTABLES and i not in self.hilos]
         self.accion_reintentar.setEnabled(bool(reintentables))
+        preparadas = [i for i in (ids or self.descargas) if self.descargas[i].estado == "preparada"]
+        self.accion_iniciar.setEnabled(bool(preparadas))
+        self.accion_calidad.setEnabled(any(self._calidad_cambiable(i) for i in ids))
         una = self.descargas[ids[0]] if len(ids) == 1 else None
         self.accion_abrir_archivo.setEnabled(una is not None and una.estado == "completada")
         self.accion_abrir_contenedora.setEnabled(una is not None)

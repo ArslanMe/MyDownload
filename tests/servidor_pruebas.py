@@ -13,6 +13,8 @@ Rutas:  /archivo/<bytes>?opciones
     referer=X         responde 403 si el Referer no es X
 
         /redirigir?a=<url>   responde 302 hacia <url>
+        /pagina-descarga     una página con menú y un botón "Download" (como MediaFire)
+        /cloudflare          la página de Cloudflare "comprueba que eres una persona"
 
 El contenido es "aleatorio" pero repetible (misma ruta y versión -> mismos bytes), así
 las pruebas pueden comparar el archivo descargado con el original.
@@ -71,9 +73,29 @@ class _Manejador(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # silencio: no ensuciar la salida de las pruebas
 
+    def _html(self, estado, html, cabeceras=None):
+        cuerpo = html.encode("utf-8")
+        self.send_response(estado)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(cuerpo)))
+        for nombre, valor in (cabeceras or {}).items():
+            self.send_header(nombre, valor)
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
     def do_GET(self):
         servidor: ServidorPruebas = self.server
         partes = urlparse(self.path)
+        if partes.path == "/pagina-descarga":
+            self._html(200, """<html><title>Archivo</title><body>
+                <a href="/">Inicio</a> <a href="/app">Descargar nuestra app</a>
+                <a class="input popsok" aria-label="Download file" id="downloadButton"
+                   href="/archivo/300000" download>Download (293 KB)</a></body></html>""")
+            return
+        if partes.path == "/cloudflare":
+            self._html(403, "<title>Just a moment...</title>Enable JavaScript and cookies",
+                       {"cf-mitigated": "challenge", "Server": "cloudflare"})
+            return
         if partes.path == "/redirigir":
             self.send_response(302)
             self.send_header("Location", parse_qs(partes.query)["a"][0])
