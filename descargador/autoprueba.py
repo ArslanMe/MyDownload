@@ -64,10 +64,21 @@ def ejecutar(destino: str, url_prueba: str | None, version_yt_dlp: str) -> int:
         return "reconoce YouTube"
 
     def descarga():
+        import time
         from descargador.motor.descarga import buscar_formato, descargar
-        with tempfile.TemporaryDirectory() as carpeta:
-            descargar(url_prueba, Path(carpeta), buscar_formato("720p"))
-            archivos = [f"{p.name} ({p.stat().st_size} B)" for p in Path(carpeta).iterdir()]
+        # Hasta 3 intentos: los servidores de descargas (también los de GitHub, adonde
+        # redirige 7-zip.org) fallan a veces un momento ("618 jwt:expired"), y eso no
+        # dice nada de si el .exe funciona.
+        for intento in range(1, 4):
+            try:
+                with tempfile.TemporaryDirectory() as carpeta:
+                    descargar(url_prueba, Path(carpeta), buscar_formato("720p"))
+                    archivos = [f"{p.name} ({p.stat().st_size} B)" for p in Path(carpeta).iterdir()]
+                break
+            except OSError:
+                if intento == 3:
+                    raise
+                time.sleep(5 * intento)
         if not archivos:
             raise RuntimeError("no se descargó nada")
         return ", ".join(archivos)
