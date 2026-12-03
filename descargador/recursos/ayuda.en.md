@@ -226,7 +226,7 @@ In **Options → Appearance → Theme**:
 ## Updates
 
 - **yt-dlp** (the video engine) updates itself: on startup, the program looks for a new version and uses it from the next start. Keeping it up to date is important, because video websites change often.
-- **The program itself**: if there is a new version, **"⬆ Version X available"** appears at the bottom, in the status bar. Clicking it shows what's new and the **Update now** button: the program downloads the new version (the installer if you installed it, the `.zip` if it is portable), checks that it arrived correctly, closes, updates and opens again.
+- **The program itself**: if there is a new version, **"⬆ Version X available"** appears at the bottom, in the status bar. Clicking it shows what's new and the **Update now** button: the program downloads the new version (the installer if you installed it, the `.zip` if it is portable), checks that it arrived correctly, closes, updates and opens again. If you installed it, you will see the **installer's progress window**: wait until it finishes (do not open the program in the meantime; if you do, it will tell you it is being installed). When it opens it says **"Updated to version X"**; if something failed, it tells you why and where the log is.
 - **Help → Check for updates now…** checks right away.
 - **Help → Check for updates on startup** turns the automatic check on startup on or off.
 

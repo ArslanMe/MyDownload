@@ -1877,6 +1877,13 @@ class VentanaPrincipal(QMainWindow):
                 "con «Reintentar» después de actualizar.\n\n¿Actualizar ahora?"))
             if respuesta != QMessageBox.Yes:
                 return
+        # Que se sepa qué va a pasar (antes no se veía nada y parecía que no hacía nada).
+        QMessageBox.information(self, tr("Actualizar"), tr(
+            "La actualización está lista. Al pulsar Aceptar, el Descargador se cerrará y verás "
+            "la ventana de instalación. Cuando termine, se abrirá solo con la versión nueva.\n\n"
+            "No lo abras mientras tanto.") if es_instalador else tr(
+            "La actualización está lista. Al pulsar Aceptar, el Descargador se cerrará, se "
+            "actualizará y se volverá a abrir solo en unos segundos."))
         try:
             if es_instalador:
                 actualizacion_programa.lanzar_instalador(Path(preparada), Path(sys.executable))
@@ -1888,6 +1895,23 @@ class VentanaPrincipal(QMainWindow):
             return
         self.forzar_salida = True
         self.salir()
+
+    def informar_actualizacion(self, estado: str) -> None:
+        """Al abrir tras actualizar: cómo fue. Si falló, se dice (antes se abría la versión
+        vieja sin más, y no se sabía por qué)."""
+        if estado == "ok":
+            self.statusBar().showMessage(tr("Actualizado a la versión {version}", version=__version__), 20000)
+            return
+        if not estado.startswith("error"):
+            return
+        codigo = estado.removeprefix("error").strip()
+        # singleShot(0): el aviso, cuando la ventana ya se ve.
+        QTimer.singleShot(0, lambda: QMessageBox.warning(self, tr("Actualizaciones"), tr(
+            "No se pudo instalar la actualización (código {codigo}). Sigues con la versión "
+            "{version}.\n\nEl registro de lo que pasó está en:\n{carpeta}\n\nPuedes volver a "
+            "intentarlo con Ayuda → Buscar actualizaciones, o descargar el instalador desde la "
+            "página del Descargador en GitHub.", codigo=codigo or "?", version=__version__,
+            carpeta=actualizacion_programa.CARPETA)))
 
     def acerca_de(self) -> None:
         version_yt_dlp = self.etiqueta_version.text().removeprefix("yt-dlp ").split(" ")[0]

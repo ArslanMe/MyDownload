@@ -7,7 +7,9 @@ Prueba el instalador de verdad (lo usa GitHub Actions después de construir.ps1)
      INSTALADO.
   3. Vuelve a instalar encima con /ACTUALIZAR, como hace la actualización automática, y
      comprueba que no ha activado "Iniciar con Windows" (se pidió solo en la primera).
-  4. Desinstala en silencio y comprueba que no queda nada (ni el inicio con Windows).
+  4. Actualiza COMO LO HACE EL PROGRAMA (actualizacion_programa.lanzar_instalador, con
+     el instalador real y su ventana de progreso) y comprueba que deja el estado "ok".
+  5. Desinstala en silencio y comprueba que no queda nada (ni el inicio con Windows).
 
 Uso:  .\empaquetar\probar_instalador.ps1
 #>
@@ -56,7 +58,37 @@ Comprobar (Test-Path $exe) "sigue Descargador.exe"
 Comprobar (-not (Test-Path (Join-Path $carpeta "_internal\sobrante.txt"))) "se limpió lo de la versión vieja"
 Comprobar ($null -eq (Get-ItemProperty $run -ErrorAction SilentlyContinue).Descargador) "respeta que quitaste el inicio con Windows"
 
-Write-Host "== 4. Desinstalar ==" -ForegroundColor Cyan
+Write-Host "== 4. Actualizar como lo hace el programa ==" -ForegroundColor Cyan
+# El script borra el instalador al terminar bien: le damos una copia.
+$copia = Join-Path $env:TEMP "Descargador-instalador-prueba.exe"
+Copy-Item $instalador $copia -Force
+$pruebaActualizar = @'
+import subprocess, sys, time
+from pathlib import Path
+from descargador import actualizacion_programa as ap
+programa = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3)"])  # "el programa que se cierra"
+ap.lanzar_instalador(Path(sys.argv[1]), exe=None, proceso=programa.pid)
+limite = time.time() + 600
+while time.time() < limite:
+    estado = ap.estado_actualizacion()
+    if estado not in (None, "instalando"):
+        print("ESTADO", estado)
+        sys.exit(0 if estado == "ok" else 1)
+    time.sleep(2)
+print("ESTADO: tiempo agotado")
+sys.exit(1)
+'@
+$archivoPrueba = Join-Path $env:TEMP "probar_actualizar.py"
+Set-Content -LiteralPath $archivoPrueba -Value $pruebaActualizar -Encoding utf8
+$env:PYTHONPATH = $raiz            # para que encuentre el paquete "descargador"
+python $archivoPrueba $copia
+$codigoActualizar = $LASTEXITCODE
+Get-Content (Join-Path $env:LOCALAPPDATA "Descargador\actualizacion\instalar.log") -ErrorAction SilentlyContinue
+Comprobar ($codigoActualizar -eq 0) "la actualización del programa termina con estado ok"
+Comprobar ((Get-ItemProperty $clave).DisplayVersion -eq $version) "sigue instalada, versión $version"
+Comprobar (-not (Test-Path $copia)) "el instalador usado se borró"
+
+Write-Host "== 5. Desinstalar ==" -ForegroundColor Cyan
 Set-ItemProperty $run -Name Descargador -Value "`"$exe`" --minimizado"   # activado desde Opciones
 Start-Process (Join-Path $carpeta "unins000.exe") -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait
 # El desinstalador se copia a sí mismo a una carpeta temporal y sigue desde allí (no puede
