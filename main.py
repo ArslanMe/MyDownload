@@ -62,6 +62,18 @@ def main() -> int:
     # El idioma, ANTES de crear ninguna ventana: los textos se traducen al crearlas.
     elegir_idioma(app)
 
+    # ¿Se está actualizando AHORA? (Lo abriste mientras el instalador trabaja.) Si
+    # arrancáramos, el instalador no podría sustituir los archivos: avisamos y salimos.
+    from descargador import actualizacion_programa
+    estado_actualizacion = actualizacion_programa.estado_actualizacion()
+    if estado_actualizacion == "instalando":
+        from PySide6.QtWidgets import QMessageBox
+        from descargador.idioma import tr
+        QMessageBox.information(None, "Descargador", tr(
+            "Se está instalando la actualización del Descargador. Cuando termine, se abrirá "
+            "solo con la versión nueva (suele tardar menos de un minuto)."))
+        return 0
+
     # ¿Ya hay una copia abierta? Le pedimos que se muestre y esta no abre nada más.
     instancia = InstanciaUnica()
     if instancia.avisar_a_la_primera():
@@ -82,6 +94,9 @@ def main() -> int:
     instancia.mostrar_pedido.connect(ventana.mostrar)
     # 3. …la mostramos (salvo con --minimizado: entonces se queda en la bandeja)…
     ventana.arrancar(minimizado=instalacion.ARGUMENTO_MINIMIZADO in sys.argv)
+    # ¿Cómo fue la última actualización? (Si la hubo: "ok" o "error <código>".)
+    if estado_actualizacion:
+        ventana.informar_actualizacion(estado_actualizacion)
     return app.exec()                              # 4. …y entramos en el bucle de eventos
 
 

@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -160,17 +161,20 @@ def preparar(zip_: Path) -> Path:
 # /IS e /IT: copiar SIEMPRE, aunque el archivo parezca el mismo. Sin ellos, robocopy se
 # salta los que tienen igual tamaño y fecha, y un .exe nuevo podría quedarse sin copiar.
 # robocopy devuelve códigos 0-7 cuando todo va bien y 8 o más si algo falla.
-SCRIPT = r"""param([int]$Proceso, [string]$Origen, [string]$Destino, [string]$Registro, [string]$Exe = "")
+SCRIPT = r"""param([int]$Proceso, [string]$Origen, [string]$Destino, [string]$Registro, [string]$Estado, [string]$Exe = "")
 Start-Transcript -Path $Registro -Force | Out-Null
+Set-Content -LiteralPath $Estado -Value "instalando"
 try { Wait-Process -Id $Proceso -Timeout 120 -ErrorAction Stop } catch { }
 Start-Sleep -Seconds 1
 robocopy $Origen $Destino /E /IS /IT /R:5 /W:1 /NFL /NDL /NP
 $codigo = $LASTEXITCODE
 if ($codigo -lt 8) {
     Write-Output "Actualizado"
+    Set-Content -LiteralPath $Estado -Value "ok"
     Remove-Item -LiteralPath (Split-Path $Origen) -Recurse -Force -ErrorAction SilentlyContinue
 } else {
     Write-Output "robocopy falló con el código $codigo"
+    Set-Content -LiteralPath $Estado -Value "error $codigo"
 }
 if ($Exe) { Start-Process -FilePath $Exe }
 Stop-Transcript | Out-Null
@@ -178,25 +182,31 @@ Stop-Transcript | Out-Null
 
 
 # El mismo truco para la versión instalada, pero en vez de copiar, ejecuta el instalador:
-#   /VERYSILENT        sin ventanas ni preguntas (instala en la misma carpeta de antes)
+#   /SILENT            sin preguntas (instala en la misma carpeta de antes), pero CON su
+#                      ventanita de progreso: así se ve que se está instalando. (Con
+#                      /VERYSILENT no se veía nada durante casi un minuto, parecía que no
+#                      hacía nada, y abrir el programa a mano en ese rato lo estropeaba.)
 #   /SUPPRESSMSGBOXES  ni siquiera mensajes de error emergentes
 #   /NORESTART         nunca reiniciar Windows
 #   /ACTUALIZAR        nuestro: le dice que es una actualización, para que no vuelva a
 #                      crear el icono del escritorio ni el inicio con Windows si los quitaste
 #   /LOG=...           su propio registro, por si algo falla
 # Si se instaló "para todos los usuarios", el instalador pedirá permiso (UAC) él solo.
-SCRIPT_INSTALADOR = r"""param([int]$Proceso, [string]$Instalador, [string]$Registro, [string]$Exe = "")
+SCRIPT_INSTALADOR = r"""param([int]$Proceso, [string]$Instalador, [string]$Registro, [string]$Estado, [string]$Exe = "")
 Start-Transcript -Path $Registro -Force | Out-Null
+Set-Content -LiteralPath $Estado -Value "instalando"
 try { Wait-Process -Id $Proceso -Timeout 120 -ErrorAction Stop } catch { }
 Start-Sleep -Seconds 1
 $log = Join-Path (Split-Path $Registro) "instalador.log"
-$argumentos = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/ACTUALIZAR", "/LOG=`"$log`"")
+$argumentos = @("/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/ACTUALIZAR", "/LOG=`"$log`"")
 $p = Start-Process -FilePath $Instalador -ArgumentList $argumentos -Wait -PassThru
 if ($p.ExitCode -eq 0) {
     Write-Output "Actualizado"
+    Set-Content -LiteralPath $Estado -Value "ok"
     Remove-Item -LiteralPath $Instalador -Force -ErrorAction SilentlyContinue
 } else {
     Write-Output "El instalador terminó con el código $($p.ExitCode)"
+    Set-Content -LiteralPath $Estado -Value "error $($p.ExitCode)"
 }
 if ($Exe) { Start-Process -FilePath $Exe }
 Stop-Transcript | Out-Null
@@ -228,8 +238,10 @@ def _lanzar_script(nombre: str, codigo: str, propios: list[str], exe: Path | Non
     script = CARPETA / f"{nombre}.ps1"
     script.write_text(codigo, encoding="utf-8-sig")   # PowerShell prefiere UTF-8 con BOM
     registro = CARPETA / f"{nombre}.log"
+    archivo_estado().write_text("instalando", encoding="utf-8")   # ya, por si el script tarda
     argumentos = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
-                  "-Proceso", str(proceso or os.getpid()), *propios, "-Registro", str(registro)]
+                  "-Proceso", str(proceso or os.getpid()), *propios, "-Registro", str(registro),
+                  "-Estado", str(archivo_estado())]
     if exe:
         # Solo si hay algo que pasar: con -File, un argumento vacío ("") puede perderse y
         # descolocar los siguientes.
@@ -242,6 +254,32 @@ def _lanzar_script(nombre: str, codigo: str, propios: list[str], exe: Path | Non
         subprocess.Popen(argumentos, creationflags=0x08000000, stdin=subprocess.DEVNULL,
                          stdout=salida, stderr=subprocess.STDOUT, close_fds=True)
     return registro
+
+
+# "¿Cómo fue la actualización?" Lo escribe el script: "instalando" mientras trabaja, y al
+# acabar "ok" o "error <código>". El programa lo lee al arrancar (ver estado_actualizacion).
+def archivo_estado() -> Path:
+    return CARPETA / "estado.txt"
+
+
+CADUCA = 15 * 60      # un "instalando" de hace más de 15 minutos es de un intento que se cortó
+
+
+def estado_actualizacion(estado: Path | None = None) -> str | None:
+    """Al abrir el programa:
+      - "instalando": se está actualizando AHORA (alguien lo abrió durante la instalación).
+      - "ok" / "error <código>": cómo terminó la última actualización (se lee una vez).
+      - None: nada que contar."""
+    estado = estado or archivo_estado()
+    try:
+        texto = estado.read_text(encoding="utf-8-sig").strip()
+        antiguedad = time.time() - estado.stat().st_mtime
+    except OSError:
+        return None
+    if texto == "instalando" and antiguedad < CADUCA:
+        return texto                       # no lo borramos: el script lo cambiará al acabar
+    estado.unlink(missing_ok=True)
+    return texto if texto != "instalando" else None
 
 
 def _borrar_carpeta(carpeta: Path) -> None:

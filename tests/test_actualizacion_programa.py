@@ -202,6 +202,27 @@ def test_script_del_instalador_en_windows(api, tmp_path):
                       for r in (registro, salida) if r.exists())
     assert recibido.exists(), texto
     argumentos = recibido.read_text()
-    assert "/VERYSILENT" in argumentos and "/ACTUALIZAR" in argumentos
+    # /SILENT: sin preguntas pero CON ventana de progreso (se ve que se está instalando).
+    assert "/SILENT" in argumentos and "/VERYSILENT" not in argumentos and "/ACTUALIZAR" in argumentos
     assert proceso.poll() is not None                   # esperó a que el programa se cerrara
     assert not instalador.exists()                      # y borró el instalador usado
+    assert ap.estado_actualizacion() == "ok"            # y dejó dicho cómo fue
+    assert ap.estado_actualizacion() is None            # (se lee una sola vez)
+
+
+def test_estado_de_la_actualizacion(api):
+    """Lo que el programa lee al abrirse: "instalando" (se está instalando ahora mismo),
+    o cómo fue la última ("ok", "error 5"), una sola vez."""
+    import os
+    estado = ap.archivo_estado()
+    estado.parent.mkdir(parents=True, exist_ok=True)
+    assert ap.estado_actualizacion() is None
+    estado.write_text("instalando", encoding="utf-8")
+    assert ap.estado_actualizacion() == "instalando" and estado.exists()   # se queda
+    # Un "instalando" de hace mucho es de un intento que se cortó: se olvida.
+    viejo = estado.stat().st_mtime - ap.CADUCA - 60
+    os.utime(estado, (viejo, viejo))
+    assert ap.estado_actualizacion() is None and not estado.exists()
+    estado.write_text("error 5\r\n", encoding="utf-8-sig")              # así lo escribe PowerShell
+    assert ap.estado_actualizacion() == "error 5"
+    assert ap.estado_actualizacion() is None

@@ -794,3 +794,13 @@ def test_descomprime_de_uno_en_uno_y_avisa_si_no_puede_borrar(ventana, web_de_ar
     assert "No se pudo borrar dos.zip" in dos.aviso and "⚠" in estado(ventana, ids[1])
     assert "No se pudo borrar" in ventana.tabla.item(ventana._fila_de(ids[1]), vp.COL_ESTADO).toolTip()
     assert "⚠" not in estado(ventana, ids[0])                  # uno.zip sí se borró
+
+
+def test_avisa_si_la_actualizacion_fallo(ventana, monkeypatch):
+    avisos = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: avisos.append(a[2]))
+    ventana.informar_actualizacion("ok")
+    assert "Actualizado a la versión" in ventana.statusBar().currentMessage()
+    ventana.informar_actualizacion("error 5")
+    esperar(lambda: avisos)
+    assert "código 5" in avisos[0] and "registro" in avisos[0]

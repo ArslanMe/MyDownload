@@ -226,7 +226,7 @@ En **Opciones → Apariencia → Tema**:
 ## Actualizaciones
 
 - **yt-dlp** (el motor de los vídeos) se actualiza solo: al abrir, el programa busca una versión nueva y la usa a partir del siguiente arranque. Mantenerlo al día es importante, porque las webs de vídeo cambian a menudo.
-- **El propio programa**: si hay una versión nueva, aparece **"⬆ Versión X disponible"** abajo en la barra de estado. Al pulsarlo ves las novedades y el botón **Actualizar ahora**: el programa descarga la versión nueva (el instalador si lo instalaste, el `.zip` si es portable), comprueba que llega bien, se cierra, se actualiza y se vuelve a abrir.
+- **El propio programa**: si hay una versión nueva, aparece **"⬆ Versión X disponible"** abajo en la barra de estado. Al pulsarlo ves las novedades y el botón **Actualizar ahora**: el programa descarga la versión nueva (el instalador si lo instalaste, el `.zip` si es portable), comprueba que llega bien, se cierra, se actualiza y se vuelve a abrir. Si lo instalaste, verás la **ventana de progreso del instalador**: espera a que termine (no abras el programa mientras tanto; si lo haces, te dirá que se está instalando). Al abrirse dice **"Actualizado a la versión X"**; si algo falló, te avisa con el motivo y dónde está el registro.
 - **Ayuda → Buscar actualizaciones ahora…** lo comprueba en el momento.
 - **Ayuda → Buscar actualizaciones al iniciar** activa o desactiva la comprobación automática al abrir.
 
