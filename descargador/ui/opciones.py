@@ -53,6 +53,7 @@ class ValoresOpciones:
     desc_borrar: bool = False       # borrar los comprimidos si todo fue bien
     contrasenas: str = ""           # una por línea, para los comprimidos con contraseña
     idioma: str = "automatico"      # "automatico" (el de Windows), "es" o "en"
+    desc_a_la_vez: int = 1          # cuántos comprimidos se descomprimen a la vez
 
 
 class DialogoOpciones(QDialog):
@@ -189,6 +190,11 @@ class DialogoOpciones(QDialog):
         self.desc_subcarpeta = QRadioButton(tr("En una carpeta con el nombre del archivo"))
         al_lado = QRadioButton(tr("En la misma carpeta que el archivo"))
         (self.desc_subcarpeta if valores.desc_subcarpeta else al_lado).setChecked(True)
+        self.desc_a_la_vez = QSpinBox()
+        self.desc_a_la_vez.setRange(1, 4)
+        self.desc_a_la_vez.setValue(valores.desc_a_la_vez)
+        self.desc_a_la_vez.setToolTip(tr("De uno en uno es lo más rápido en un disco normal y no "
+                                         "frena las descargas; varios a la vez, en un SSD rápido."))
         self.desc_borrar = QCheckBox(tr("Borrar los comprimidos si se descomprimen bien"))
         self.desc_borrar.setChecked(valores.desc_borrar)
         self.contrasenas = QPlainTextEdit(valores.contrasenas)
@@ -200,6 +206,7 @@ class DialogoOpciones(QDialog):
         formulario.addRow(self.descomprimir)
         formulario.addRow(self.desc_subcarpeta)
         formulario.addRow(al_lado)
+        formulario.addRow(tr("Descomprimir a la vez:"), self.desc_a_la_vez)
         formulario.addRow(self.desc_borrar)
         nota = QLabel(tr("Si un archivo partido en varias partes aún se está bajando, se espera a "
                       "tenerlas todas. «Descomprimir» (botón derecho) lo hace a mano."))
@@ -249,4 +256,4 @@ class DialogoOpciones(QDialog):
                                self.extension.isChecked(),
                                self.descomprimir.isChecked(), self.desc_subcarpeta.isChecked(),
                                self.desc_borrar.isChecked(), self.contrasenas.toPlainText().strip(),
-                               self.idioma.currentData())
+                               self.idioma.currentData(), self.desc_a_la_vez.value())

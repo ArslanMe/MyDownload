@@ -115,7 +115,8 @@ When an **archive** (`.zip`, `.rar`, `.7z`, `.tar`, `.tar.gz`…) finishes downl
 - **Manually:** right-click → **Extract** (also when the automatic option is off, or to do it again).
 - **Passwords:** in **Options → Extract** you can write your usual passwords, one per line. They are tried automatically, one by one. They are stored unencrypted on this computer.
 - **If it is password-protected and none in your list works**, the program **asks you** for it (if you are looking at the window; if it is in the tray, it notifies you and the status says "password needed": press **Extract** to type it). If it is correct and you leave the checkbox checked, **it is saved** in your list for next time.
-- **Delete the archives** when everything went well: optional (off by default). If they are deleted, *Open file* opens what was extracted.
+- **Delete the archives** when everything went well: optional (off by default). If they are deleted, *Open file* opens what was extracted. If one **cannot be deleted** (for example, because it is open in another program or the antivirus is scanning it), you are notified and the row shows a ⚠ with the file and the reason: so you know it is still there.
+- **Extract at once**: by default, **one at a time** (the rest wait their turn: "waiting to extract"). It is fastest on a normal disk and does not slow down downloads; on a fast SSD you can raise it.
 
 All of this can be changed in **Options → Extract**.
 
@@ -179,7 +180,7 @@ Closing this window does **not** stop the download. To stop it, use **Cancel dow
 On the toolbar:
 
 - **At once**: how many downloads run at the same time (the rest wait **Queued**).
-- **Connections**: how many connections each file uses (from 1 to 16). More connections are usually faster, but some servers do not allow it; the program adapts automatically.
+- **Connections**: how many connections each file uses (from 1 to 16). More connections are usually faster, but some servers do not allow it; the program adapts automatically. Many download sites only accept **a few connections at a time from your PC**: as soon as the server rejects one, the program learns how many it accepts and **shares that quota among all downloads from that server** (the extra connections wait their turn instead of insisting). That is why, with those sites, downloading several files at once is not faster than one at a time: the limit is the server's.
 - **Pause queue**: stops everything that is running (without losing what was downloaded) and starts nothing else until you press it again.
 - **Limit speed**: slows down all downloads together, so you can keep browsing or be on video calls while downloading. The speed is chosen in **Options → Downloads**.
 

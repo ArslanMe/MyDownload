@@ -114,3 +114,25 @@ def test_archivo_danado(tmp_path):
     archivo.write_bytes(b"PK\x03\x04 esto no es un zip de verdad" * 10)
     with pytest.raises(ErrorDescompresion):
         dc.descomprimir(archivo)
+
+
+def test_avisa_si_no_puede_borrar_un_comprimido(tmp_path, monkeypatch):
+    """Una parte "abierta en otro programa" (en Windows: PermissionError) no se borra:
+    el resultado lo dice, con el motivo, y las demás sí se borran."""
+    import pathlib
+    archivo = tmp_path / "fotos.7z"
+    comprimir(archivo, {"a.bin": random.Random(3).randbytes(250_000)}, "-v100k")
+    partes = sorted(tmp_path.glob("fotos.7z.*"))
+    bloqueada = partes[1]
+    original = pathlib.Path.unlink
+
+    def unlink(self, *a, **k):
+        if self == bloqueada:
+            raise PermissionError(32, "El proceso no tiene acceso al archivo")
+        return original(self, *a, **k)
+    monkeypatch.setattr(pathlib.Path, "unlink", unlink)
+    monkeypatch.setattr(dc.time, "sleep", lambda s: None)      # sin esperar los reintentos
+    resultado = dc.descomprimir(partes[0], OpcionesDescompresion(borrar=True))
+    assert [p for p, _ in resultado.no_borrados] == [bloqueada]
+    assert "abierto en otro programa" in resultado.no_borrados[0][1]
+    assert bloqueada.exists() and not partes[0].exists() and not partes[2].exists()

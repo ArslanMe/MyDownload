@@ -87,7 +87,7 @@ def cargar() -> list[Descarga]:
             # Lo que estaba pendiente al cerrar NO arranca solo al abrir: queda
             # "Detenida" y el usuario decide cuándo seguir con "Reintentar".
             d.estado = "detenida"
-        if d.descompresion == "descomprimiendo":
+        if d.descompresion in ("descomprimiendo", "en_espera"):
             d.descompresion = ""     # se cerró a medias: se puede repetir con "Descomprimir"
         descargas.append(d)
     return descargas

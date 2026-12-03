@@ -13,6 +13,7 @@ import hashlib
 import math
 import json
 import re
+import time
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from pathlib import Path
@@ -226,12 +227,17 @@ def descargar(url: str, carpeta: Path, formato: Formato,
 def _abrir(url: str, sesion: archivo.Sesion):
     """archivo.abrir, pero con un mensaje claro si Cloudflare pide comprobar que eres una
     persona (eso no se arregla reintentando: ver paginas.py)."""
-    try:
-        return archivo.abrir(url, sesion=sesion)
-    except HTTPError as error:
-        if paginas.es_comprobacion_cloudflare(error):
-            raise paginas.error_cloudflare() from error
-        raise
+    for intento in range(1, 7):
+        try:
+            return archivo.abrir(url, sesion=sesion)
+        except HTTPError as error:
+            if paginas.es_comprobacion_cloudflare(error):
+                raise paginas.error_cloudflare() from error
+            # "Ocupado" (503/429): el servidor no quiere más conexiones nuestras AHORA
+            # (otras descargas suyas siguen abiertas). Esperamos un poco y volvemos.
+            if error.code not in (429, 503) or intento == 6:
+                raise
+            time.sleep(2)
 
 
 def _boton_de_la_pagina(respuesta) -> str | None:

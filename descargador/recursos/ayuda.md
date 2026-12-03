@@ -115,7 +115,8 @@ Cuando termina de bajar un **comprimido** (`.zip`, `.rar`, `.7z`, `.tar`, `.tar.
 - **A mano:** botón derecho → **Descomprimir** (también si la opción automática está desactivada, o para repetir).
 - **Contraseñas:** en **Opciones → Descomprimir** puedes escribir tus contraseñas habituales, una por línea. Se prueban solas, una a una. Se guardan en este equipo sin cifrar.
 - **Si lleva contraseña y ninguna de tu lista sirve**, el programa te la **pide** (si estás mirando la ventana; si está en la bandeja, te avisa y el estado dice "necesita contraseña": pulsa **Descomprimir** para escribirla). Si es correcta y dejas marcada la casilla, **se guarda** en tu lista para la próxima vez.
-- **Borrar los comprimidos** al terminar bien: opcional (desactivado de serie). Si se borran, *Abrir archivo* abre ya lo descomprimido.
+- **Borrar los comprimidos** al terminar bien: opcional (desactivado de serie). Si se borran, *Abrir archivo* abre ya lo descomprimido. Si alguno **no se puede borrar** (por ejemplo, porque está abierto en otro programa o el antivirus lo está revisando), te avisa y la fila muestra un ⚠ con el archivo y el motivo: así sabes que sigue ahí.
+- **Descomprimir a la vez**: de serie, **de uno en uno** (los demás esperan su turno: "esperando para descomprimir"). Es lo más rápido en un disco normal y no frena las descargas; en un SSD rápido puedes subirlo.
 
 Todo esto se cambia en **Opciones → Descomprimir**.
 
@@ -179,7 +180,7 @@ Cerrar esta ventana **no** detiene la descarga. Para pararla, usa **Cancelar des
 En la barra de herramientas:
 
 - **A la vez**: cuántas descargas se bajan al mismo tiempo (las demás esperan **En cola**).
-- **Conexiones**: cuántas conexiones usa cada archivo (de 1 a 16). Más conexiones suele ir más rápido, pero algunos servidores no lo permiten; el programa se adapta solo.
+- **Conexiones**: cuántas conexiones usa cada archivo (de 1 a 16). Más conexiones suele ir más rápido, pero algunos servidores no lo permiten; el programa se adapta solo. Muchas webs de descargas solo aceptan **unas pocas conexiones a la vez desde tu PC**: en cuanto el servidor rechaza una, el programa aprende cuántas acepta y **reparte ese cupo entre todas las descargas de ese servidor** (las conexiones que sobran esperan su turno en vez de insistir). Por eso, con esas webs, bajar varios archivos a la vez no va más rápido que de uno en uno: el límite es del servidor.
 - **Pausar cola**: detiene todo lo que está en marcha (sin perder lo bajado) y no arranca nada más hasta que lo vuelvas a pulsar.
 - **Limitar velocidad**: frena todas las descargas juntas, para seguir navegando o en videollamadas mientras descargas. La velocidad se elige en **Opciones → Descargas**.
 
