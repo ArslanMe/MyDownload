@@ -26,6 +26,8 @@ import os
 import re
 import threading
 import time
+from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -77,6 +79,77 @@ class Sesion:
 
 
 SIN_SESION = Sesion()
+
+
+class _Parado(Exception):
+    """Se pidió parar mientras una conexión esperaba su turno."""
+
+
+class PermisosPorServidor:
+    """Cuántas conexiones a la vez acepta cada servidor, COMPARTIDO por todas las descargas.
+
+    Muchos servidores de descargas (MediaFire y similares) solo aceptan unas pocas
+    conexiones a la vez desde la misma IP y rechazan el resto (error 503 o 429). Si
+    bajamos 3 archivos con 8 conexiones cada uno, abrimos 24: la mayoría se rechazan y
+    cada rechazo hace esperar a esa conexión. Así todo va lentísimo.
+
+    Aquí cada servidor tiene un "aforo":
+      - al principio, sin límite;
+      - si rechaza una conexión, el aforo pasa a ser las que tenía abiertas menos una (las
+        que de verdad acepta). Desde entonces, las conexiones que sobran ESPERAN su turno
+        en vez de insistir (y ser rechazadas otra vez);
+      - cada SUBIR_CADA segundos sin rechazos, el aforo sube en uno, por si el servidor
+        acepta más de lo que creíamos (o fue un mal momento suyo).
+    """
+
+    SUBIR_CADA = 60.0
+
+    def __init__(self) -> None:
+        # Condition = un candado + poder "esperar hasta que alguien avise" (notify).
+        self._condicion = threading.Condition()
+        self._aforo: dict[str, int] = {}
+        self._activas: Counter = Counter()
+        self._ultimo_cambio: dict[str, float] = {}
+
+    def aforo(self, servidor: str) -> int | None:
+        with self._condicion:
+            return self._aforo.get(servidor)
+
+    def _maximo(self, servidor: str) -> float:
+        aforo = self._aforo.get(servidor)
+        if aforo is None:
+            return float("inf")
+        if time.monotonic() - self._ultimo_cambio[servidor] > self.SUBIR_CADA:
+            self._aforo[servidor] = aforo = aforo + 1
+            self._ultimo_cambio[servidor] = time.monotonic()
+        return aforo
+
+    @contextmanager
+    def conexion(self, servidor: str, parar: threading.Event):
+        """with permisos.conexion(servidor, parar): ... -> espera a que haya sitio y lo
+        ocupa mientras dura el bloque. Lanza _Parado si se pide parar mientras espera."""
+        with self._condicion:
+            while self._activas[servidor] >= self._maximo(servidor):
+                if parar.is_set():
+                    raise _Parado()
+                self._condicion.wait(0.5)
+            self._activas[servidor] += 1
+        try:
+            yield
+        finally:
+            with self._condicion:
+                self._activas[servidor] -= 1
+                self._condicion.notify_all()      # que pase la siguiente que espera
+
+    def rechazo(self, servidor: str) -> None:
+        """El servidor rechazó una conexión (se llama DENTRO de conexion(): las activas
+        incluyen la rechazada). Acepta, como mucho, las demás."""
+        with self._condicion:
+            self._aforo[servidor] = max(1, self._activas[servidor] - 1)
+            self._ultimo_cambio[servidor] = time.monotonic()
+
+
+PERMISOS = PermisosPorServidor()
 
 # al_progresar(nombre, descargado, total, velocidad, conexiones, trozos). Si lanza una
 # excepción (así cancela la interfaz), la descarga se detiene; lo bajado se conserva si se
@@ -343,6 +416,8 @@ class _DescargaSegmentada:
                 self.error = error
                 self.parar.set()
                 return
+            except _Parado:
+                break
             except HTTPError as error:
                 if error.code in (429, 503) and self._quedan_otras():
                     # "Demasiadas peticiones": el servidor no quiere tantas conexiones.
@@ -350,14 +425,17 @@ class _DescargaSegmentada:
                     with self.candado:
                         segmento.ocupado = False
                     return
-                fallos = self._reintentar(fallos, error)
+                # Era la única conexión de esta descarga: con el aforo ya aprendido
+                # (ver _bajar), al reintentar esperará su turno. Basta una pausa corta.
+                fallos = self._reintentar(fallos, error,
+                                          espera=1 if error.code in (429, 503) else None)
             except OSError as error:    # corte, tiempo agotado, servidor caído...
                 fallos = self._reintentar(fallos, error)
         if segmento is not None:
             with self.candado:
                 segmento.ocupado = False
 
-    def _reintentar(self, fallos: int, error: BaseException) -> int:
+    def _reintentar(self, fallos: int, error: BaseException, espera: float | None = None) -> int:
         fallos += 1
         if fallos > REINTENTOS:
             self.error = error
@@ -365,7 +443,7 @@ class _DescargaSegmentada:
         else:
             # Espera creciente: 1, 2, 4, 8, 16 s. wait() en vez de sleep() para poder
             # despertar en cuanto alguien pida parar.
-            self.parar.wait(2 ** (fallos - 1))
+            self.parar.wait(espera if espera is not None else 2 ** (fallos - 1))
         return fallos
 
     def _quedan_otras(self) -> bool:
@@ -382,7 +460,18 @@ class _DescargaSegmentada:
             # If-Range: "dame este trozo SOLO si el archivo sigue siendo el mismo; si
             # cambió, mándame el archivo entero". Así nunca mezclamos dos versiones.
             cabeceras["If-Range"] = self.validadores["if_range"]
-        respuesta = abrir(self.url_final, cabeceras=cabeceras, sesion=self.sesion)
+        servidor = urlparse(self.url_final).hostname or ""
+        # Esperamos turno en el aforo del servidor (compartido con las demás descargas).
+        with PERMISOS.conexion(servidor, self.parar):
+            try:
+                respuesta = abrir(self.url_final, cabeceras=cabeceras, sesion=self.sesion)
+            except HTTPError as error:
+                if error.code in (429, 503):
+                    PERMISOS.rechazo(servidor)    # ya sabemos cuántas acepta
+                raise
+            self._bajar_respuesta(segmento, respuesta)
+
+    def _bajar_respuesta(self, segmento: Segmento, respuesta) -> None:
         with respuesta:
             if respuesta.status != 206:   # 206 Partial Content = "aquí tienes el trozo"
                 raise _SinRangos()

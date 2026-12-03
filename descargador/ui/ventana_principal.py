@@ -207,6 +207,7 @@ AJUSTE_DESCOMPRIMIR = "descomprimir/al_terminar"
 AJUSTE_DESC_SUBCARPETA = "descomprimir/subcarpeta"
 AJUSTE_DESC_BORRAR = "descomprimir/borrar"
 AJUSTE_CONTRASENAS = "descomprimir/contrasenas"
+AJUSTE_DESC_A_LA_VEZ = "descomprimir/a_la_vez"
 SIMULTANEAS_POR_DEFECTO = 3
 
 # Cada celda de Qt puede guardar datos "invisibles" además del texto, en distintos
@@ -292,6 +293,9 @@ class VentanaPrincipal(QMainWindow):
         self.cookies: dict[int, str] = {}
         # Descompresiones en marcha, por la parte que se abre (ruta del primer volumen).
         self.descompresiones: dict[str, HiloDescompresion] = {}
+        # Las que esperan turno (Opciones → Descomprimir → "A la vez"): primera parte ->
+        # (grupo de descargas, contraseña recién escrita, guardarla).
+        self.cola_descompresion: dict[str, tuple[list[int], str, bool]] = {}
         self.porcentaje_descompresion: dict[int, int] = {}
 
         # Pausar la cola: lo que espera no arranca, y lo que estaba en marcha se detiene
@@ -1181,7 +1185,8 @@ class VentanaPrincipal(QMainWindow):
             self.ajustes.value(AJUSTE_DESC_SUBCARPETA, True, type=bool),
             self.ajustes.value(AJUSTE_DESC_BORRAR, False, type=bool),
             self.ajustes.value(AJUSTE_CONTRASENAS, "", type=str),
-            self.ajustes.value(AJUSTE_IDIOMA, "automatico", type=str))
+            self.ajustes.value(AJUSTE_IDIOMA, "automatico", type=str),
+            self.ajustes.value(AJUSTE_DESC_A_LA_VEZ, 1, type=int))
         dialogo = DialogoOpciones(actuales, self)
         if dialogo.exec() != DialogoOpciones.Accepted:
             return
@@ -1208,6 +1213,7 @@ class VentanaPrincipal(QMainWindow):
         self.ajustes.setValue(AJUSTE_DESC_BORRAR, nuevos.desc_borrar)
         self.ajustes.setValue(AJUSTE_CONTRASENAS, nuevos.contrasenas)
         self.ajustes.setValue(AJUSTE_IDIOMA, nuevos.idioma)
+        self.ajustes.setValue(AJUSTE_DESC_A_LA_VEZ, nuevos.desc_a_la_vez)
         if nuevos.extension:
             self._encender_puente()
         else:
@@ -1918,6 +1924,8 @@ class VentanaPrincipal(QMainWindow):
                 texto += tr(" · error al descomprimir")
             case "contrasena":
                 texto += tr(" · necesita contraseña")
+            case "en_espera":
+                texto += tr(" · esperando para descomprimir")
         return texto
 
     # ---- Descomprimir al terminar ----
@@ -1962,8 +1970,18 @@ class VentanaPrincipal(QMainWindow):
         except (OSError, ErrorDescompresion) as error:
             self._marcar_descompresion(grupo, "error", str(error))
             return
-        if str(primero) in self.descompresiones:
-            return       # ya se está descomprimiendo (lo pidió otra de sus partes)
+        if str(primero) in self.descompresiones or str(primero) in self.cola_descompresion:
+            return       # ya se está descomprimiendo o esperando (lo pidió otra parte)
+        limite = self.ajustes.value(AJUSTE_DESC_A_LA_VEZ, 1, type=int)
+        if len(self.descompresiones) >= max(1, limite):
+            # Ya hay tantas como se permite a la vez: espera su turno (ver _siguiente_...).
+            self.cola_descompresion[str(primero)] = (grupo, contrasena, guardar)
+            self._marcar_descompresion(grupo, "en_espera", "")
+            return
+        self._lanzar_descompresion(primero, grupo, contrasena, guardar)
+
+    def _lanzar_descompresion(self, primero: Path, grupo: list[int], contrasena: str,
+                              guardar: bool) -> None:
         opciones = self._opciones_descompresion()
         if contrasena:
             opciones.contrasenas.insert(0, contrasena)
@@ -1974,10 +1992,22 @@ class VentanaPrincipal(QMainWindow):
         hilo.fallido.connect(lambda m, g=grupo: self._marcar_descompresion(g, "error", m, avisar=True))
         hilo.falta_contrasena.connect(
             lambda m, g=grupo, otra=bool(contrasena): self._falta_contrasena(g, m, otra))
-        hilo.finished.connect(lambda c=str(primero): self.descompresiones.pop(c).deleteLater())
+        hilo.finished.connect(lambda c=str(primero): self._al_acabar_descompresion(c))
         self.descompresiones[str(primero)] = hilo
         self._marcar_descompresion(grupo, "descomprimiendo", "")
         hilo.start()
+
+    def _al_acabar_descompresion(self, clave: str) -> None:
+        self.descompresiones.pop(clave).deleteLater()
+        if self.cerrando:
+            return
+        # Hay hueco: la siguiente de la cola (la más antigua) empieza.
+        limite = max(1, self.ajustes.value(AJUSTE_DESC_A_LA_VEZ, 1, type=int))
+        while self.cola_descompresion and len(self.descompresiones) < limite:
+            siguiente = next(iter(self.cola_descompresion))
+            grupo, contrasena, guardar = self.cola_descompresion.pop(siguiente)
+            if Path(siguiente).is_file():
+                self._lanzar_descompresion(Path(siguiente), grupo, contrasena, guardar)
 
     def descomprimir_seleccion(self) -> None:
         d = self._seleccionada()
@@ -2039,6 +2069,18 @@ class VentanaPrincipal(QMainWindow):
             d = self.descargas.get(i)
             if d is not None and d.ruta in borrados:
                 d.ruta = str(resultado.destino)   # "Abrir" abre ya lo descomprimido
+        # Los comprimidos que se quiso borrar y no se pudo (abiertos en otro programa...):
+        # se dice claramente, en la fila (⚠ y motivo) y con un aviso.
+        if resultado.no_borrados:
+            texto = "\n".join(tr("No se pudo borrar {archivo}: {motivo}", archivo=ruta.name, motivo=motivo)
+                              for ruta, motivo in resultado.no_borrados)
+            for i in grupo:
+                d = self.descargas.get(i)
+                if d is not None and texto not in d.aviso:
+                    d.aviso = f"{d.aviso}\n{texto}".strip()
+            self.statusBar().showMessage(texto.splitlines()[0], 15000)
+            if self.bandeja is not None:
+                self.bandeja.avisar(tr("No se pudieron borrar los comprimidos"), texto)
         self._marcar_descompresion(grupo, "hecho", str(resultado.destino))
         if grupo and grupo[0] in self.descargas:
             self._avisar("completadas", f"{resultado.destino.name} (descomprimido)")
@@ -2050,7 +2092,7 @@ class VentanaPrincipal(QMainWindow):
         d = self.descargas[id_descarga]
         item = self.tabla.item(fila, COL_ESTADO)
         item.setText(self._texto_estado(d))
-        item.setToolTip(d.descompresion_detalle or d.aviso or d.mensaje)
+        item.setToolTip("\n".join(t for t in (d.descompresion_detalle, d.aviso, d.mensaje) if t))
 
     def comprobar_huella(self) -> None:
         d = self._seleccionada()

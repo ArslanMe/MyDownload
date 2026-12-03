@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -84,6 +85,8 @@ class Resultado:
     destino: Path                  # carpeta (o archivo) donde quedó lo descomprimido
     contrasena: str | None         # la que funcionó (None si no hacía falta)
     borrados: list[Path] = field(default_factory=list)
+    # Los que se pidió borrar y no se pudo, con el motivo (p. ej. abiertos en otro programa).
+    no_borrados: list[tuple[Path, str]] = field(default_factory=list)
 
 
 # --------------------------------------------------------------------------------------
@@ -251,15 +254,38 @@ def descomprimir(archivo: Path, opciones: OpcionesDescompresion | None = None,
     finally:
         shutil.rmtree(temporal, ignore_errors=True)
 
-    borrados = []
+    borrados, no_borrados = [], []
     if opciones.borrar:
         for parte in partes:
-            try:
-                parte.unlink()
+            motivo = _borrar(parte)
+            if motivo is None:
                 borrados.append(parte)
-            except OSError:
-                pass      # en uso o sin permiso: se queda, no es grave
-    return Resultado(destino, contrasena, borrados)
+            else:
+                no_borrados.append((parte, motivo))
+    return Resultado(destino, contrasena, borrados, no_borrados)
+
+
+def _borrar(ruta: Path, intentos: int = 3, pausa: float = 1.0) -> str | None:
+    """Borra el archivo. None si se borró (o ya no estaba); si no, el motivo.
+
+    Reintenta un par de veces: en Windows es muy normal que el antivirus (o el indexador)
+    abra el archivo justo al terminar de descomprimirlo, y un segundo después ya se puede.
+    """
+    for intento in range(1, intentos + 1):
+        try:
+            ruta.unlink()
+            return None
+        except FileNotFoundError:
+            return None                       # ya no estaba: lo que se quería
+        except PermissionError:
+            # Windows: "El proceso no tiene acceso al archivo porque está siendo utilizado
+            # por otro proceso" (WinError 32), o sin permiso para borrarlo.
+            motivo = tr("está abierto en otro programa o no hay permiso para borrarlo")
+        except OSError as error:
+            motivo = error.strerror or str(error)
+        if intento < intentos:
+            time.sleep(pausa)
+    return motivo
 
 
 def _extraer(archivo: Path, carpeta: Path, contrasena: str | None,

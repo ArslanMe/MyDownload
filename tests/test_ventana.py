@@ -762,3 +762,35 @@ def test_categorias_sin_hueco_y_abrir_en_el_navegador(ventana, monkeypatch):
 def panel_rol_urls():
     from descargador.ui.capturador import ROL_URLS
     return ROL_URLS
+
+
+@pytest.mark.skipif(__import__("descargador.motor.descomprimir", fromlist=["x"]).buscar_7z() is None,
+                    reason="hace falta 7-Zip")
+def test_descomprime_de_uno_en_uno_y_avisa_si_no_puede_borrar(ventana, web_de_archivos, monkeypatch):
+    import zipfile
+
+    from descargador.motor import descomprimir as dc
+    carpeta_web, base = web_de_archivos
+    for nombre in ("uno.zip", "dos.zip"):
+        with zipfile.ZipFile(carpeta_web / nombre, "w") as z:
+            z.writestr(f"{nombre}.txt", "hola")
+            z.writestr("otro.txt", "x")
+    QSettings().setValue(vp.AJUSTE_DESCOMPRIMIR, False)        # las lanzamos nosotros
+    ids = [descargar(ventana, f"{base}/{n}") for n in ("uno.zip", "dos.zip")]
+    esperar(lambda: all(ventana.descargas[i].estado == "completada" for i in ids))
+    QSettings().setValue(vp.AJUSTE_DESC_A_LA_VEZ, 1)
+    QSettings().setValue(vp.AJUSTE_DESC_BORRAR, True)
+    # El comprimido "dos.zip" no se deja borrar (como si estuviera abierto en otro programa).
+    original = dc._borrar
+    monkeypatch.setattr(dc, "_borrar", lambda ruta, *a, **k: "está abierto en otro programa"
+                        if ruta.name == "dos.zip" else original(ruta, *a, **k))
+    for i in ids:
+        ventana._descomprimir_si_toca(i, a_mano=True)
+    # De uno en uno: el segundo espera su turno.
+    assert ventana.descargas[ids[1]].descompresion == "en_espera"
+    assert "esperando para descomprimir" in estado(ventana, ids[1])
+    esperar(lambda: all(ventana.descargas[i].descompresion == "hecho" for i in ids))
+    dos = ventana.descargas[ids[1]]
+    assert "No se pudo borrar dos.zip" in dos.aviso and "⚠" in estado(ventana, ids[1])
+    assert "No se pudo borrar" in ventana.tabla.item(ventana._fila_de(ids[1]), vp.COL_ESTADO).toolTip()
+    assert "⚠" not in estado(ventana, ids[0])                  # uno.zip sí se borró
