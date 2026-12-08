@@ -6,9 +6,14 @@ guarda nada por sí mismo: solo muestra unos valores y devuelve los que el usuar
 elija. Quien lo abre (la ventana principal) decide qué hacer con ellos.
 """
 from dataclasses import dataclass
+from pathlib import Path
 
 from PySide6.QtWidgets import (
     QCheckBox,
+    QFileDialog,
+    QHBoxLayout,
+    QMessageBox,
+    QPushButton,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -24,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from descargador.motor import cookies
 from descargador.motor.descarga import NAVEGADORES
 from descargador.ui.tema import TEMAS
 from descargador.idioma import IDIOMAS, tr
@@ -179,6 +185,21 @@ class DialogoOpciones(QDialog):
                       "antes, y a veces Windows no deja leer sus cookies."))
         nota.setWordWrap(True)
         formulario.addRow(nota)
+        # Cookies importadas (Cookie-Editor...). Esto NO espera a "Aceptar": importar o
+        # quitar se hace en el momento, como copiar un archivo.
+        self.estado_cookies = QLabel()
+        importar = QPushButton(tr("Importar cookies…"))
+        importar.setToolTip(tr("Un archivo exportado con Cookie-Editor u otra extensión "
+                               "(formato Netscape «cookies.txt» o JSON)."))
+        importar.clicked.connect(self._importar_cookies)
+        self.quitar_cookies = QPushButton(tr("Quitar"))
+        self.quitar_cookies.clicked.connect(self._quitar_cookies)
+        fila = QHBoxLayout()
+        fila.addWidget(self.estado_cookies, 1)
+        fila.addWidget(importar)
+        fila.addWidget(self.quitar_cookies)
+        formulario.addRow(tr("Cookies importadas:"), fila)
+        self._mostrar_cookies()
         formulario.addRow(self.subtitulos)
         formulario.addRow(tr("Idiomas:"), self.idiomas)
         formulario.addRow(self.incrustar)
@@ -242,6 +263,35 @@ class DialogoOpciones(QDialog):
         disposicion.addWidget(pestanas)
         disposicion.addWidget(botones)
         self.setMinimumWidth(520)
+
+    # ---- Cookies importadas ----
+
+    def _mostrar_cookies(self) -> None:
+        total = cookies.cuantas()
+        self.estado_cookies.setText(tr("{n} cookies", n=total) if total else tr("Ninguna"))
+        self.quitar_cookies.setEnabled(cookies.hay_cookies())
+
+    def _importar_cookies(self) -> None:
+        ruta, _ = QFileDialog.getOpenFileName(
+            self, tr("Importar cookies"), "",
+            tr("Cookies (*.txt *.json);;Todos los archivos (*)"))
+        if not ruta:
+            return
+        try:
+            total = cookies.importar_cookies(Path(ruta))
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, tr("Importar cookies"),
+                                tr("No se pudieron importar: {error}", error=error))
+            return
+        self._mostrar_cookies()
+        QMessageBox.information(
+            self, tr("Importar cookies"),
+            tr("Importadas {n} cookies. Ya puedes borrar el archivo exportado: el Descargador "
+               "guarda su propia copia.", n=total))
+
+    def _quitar_cookies(self) -> None:
+        cookies.quitar_cookies()
+        self._mostrar_cookies()
 
     def valores(self) -> ValoresOpciones:
         return ValoresOpciones(self.reintentos.value(), self.espera.value(),

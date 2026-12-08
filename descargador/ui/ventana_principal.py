@@ -859,7 +859,8 @@ class VentanaPrincipal(QMainWindow):
                 nombre = Path(enlace.nombre).name if enlace.carpeta_relativa else enlace.nombre
                 self._encolar(nombre, enlace.url, carpeta, formato,
                               directo=not enlace.es_video_web, es_video=enlace.es_video_web,
-                              huella=enlace.huella, empezar=empezar)
+                              huella=enlace.huella, empezar=empezar,
+                              referer=enlace.referer, cookies=enlace.cookies)
         finally:
             self.tabla.setUpdatesEnabled(True)
         self.pestanas.setCurrentIndex(0)  # mostramos la pestaña Descargas
@@ -890,7 +891,9 @@ class VentanaPrincipal(QMainWindow):
         """La extensión manda enlaces: a descargar ya, o al capturador para elegir."""
         urls = [e.url for e in pedido.enlaces]
         if pedido.accion == "capturar":
-            self.capturador.capturar_de_pagina(pedido.titulo or tr("Página del navegador"), urls)
+            self.capturador.capturar_de_pagina(
+                pedido.titulo or tr("Página del navegador"), urls,
+                {e.url: (e.referer, e.cookies) for e in pedido.enlaces})
             self.pestanas.setCurrentWidget(self.capturador)
             self.mostrar()       # para elegir hay que ver la ventana
             return

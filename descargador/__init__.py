@@ -8,7 +8,7 @@ coinciden, GitHub Actions se niega a publicar (ver .github/workflows/construir-e
 Se usa el formato "semántico" MAYOR.MENOR.PARCHE: el PARCHE sube con arreglos, el MENOR
 con funciones nuevas y el MAYOR con cambios grandes.
 """
-__version__ = "0.3.8"
+__version__ = "0.3.9"
 __autor__ = "Raudel Camacho"
 __licencia__ = "MIT"
 __anio__ = "2026"

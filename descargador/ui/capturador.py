@@ -220,12 +220,15 @@ class PanelCapturador(QWidget):
         self.aviso.emit(tr("Capturado del portapapeles: {n} enlace(s)", n=len(nuevos)))
         self.nuevos_del_portapapeles.emit()
 
-    def capturar_de_pagina(self, titulo: str, urls: list[str]) -> None:
+    def capturar_de_pagina(self, titulo: str, urls: list[str],
+                           sesiones: dict[str, tuple[str, str]] | None = None) -> None:
         """Enlaces que ya vienen sacados de una página (los manda la extensión del
-        navegador): se clasifican y comprueban, sin volver a leer la página."""
-        self._analizar_urls(urls, titulo)
+        navegador): se clasifican y comprueban, sin volver a leer la página. `sesiones`:
+        {enlace: (referer, cookies)} para comprobarlos y bajarlos con tu sesión."""
+        self._analizar_urls(urls, titulo, sesiones)
 
-    def _analizar_urls(self, urls: list[str], titulo_pagina: str | None = None) -> None:
+    def _analizar_urls(self, urls: list[str], titulo_pagina: str | None = None,
+                       sesiones: dict[str, tuple[str, str]] | None = None) -> None:
         # Mientras se analiza, un paquete provisional, para que se vea que algo pasa.
         titulo = titulo_pagina or (urls[0] if len(urls) == 1 else tr("{n} enlaces", n=len(urls)))
         provisional = QTreeWidgetItem([titulo, "", "", "", tr("Analizando…")])
@@ -233,7 +236,7 @@ class PanelCapturador(QWidget):
         provisional.setData(COL_NOMBRE, ROL_URLS, urls)   # para copiarlos o abrirlos si falla
         self.arbol.addTopLevelItem(provisional)
 
-        hilo = HiloCapturador(urls, titulo_pagina)
+        hilo = HiloCapturador(urls, titulo_pagina, sesiones)
         # "h=hilo" fija el valor DENTRO de la lambda. Sin eso, todas las lambdas creadas
         # en bucle verían el último "hilo" (las lambdas leen la variable al ejecutarse).
         hilo.capturado.connect(lambda c, h=hilo: self._al_capturar(h, c, provisional))

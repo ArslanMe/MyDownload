@@ -77,7 +77,6 @@ def test_recibe_enlaces_y_filtra_los_raros(buzon):
     ("https://web-maliciosa.com", None, "cross-site"),   # una página web: el truco típico
     ("http://127.0.0.1:8080", None, "same-site"),        # una web servida en tu propio PC
     ("null", None, "cross-site"),                        # un iframe "sandbox"
-    (None, None, "cross-site"),                          # sin Origin, pero desde una web
     (EXTENSION, "malicioso.com", "none"),                # DNS rebinding: Host ajeno
 ])
 def test_las_webs_no_pueden_mandar(buzon, origen, host, sitio):
@@ -173,3 +172,13 @@ def test_hilo_del_servidor_no_bloquea(buzon):
     for h in hilos:
         h.join()
     assert errores == []
+
+
+def test_extension_de_firefox_sin_origin(buzon):
+    """Firefox puede no mandar Origin (ni Sec-Fetch-Site: none) desde su extensión: sin
+    Origin se acepta (una web siempre lo manda en un POST, y su pregunta previa también)."""
+    respuesta, _ = pedir(buzon, "GET", "/estado", origen=None, sitio="cross-site")
+    assert respuesta.status == 200
+    respuesta, datos = pedir(buzon, "POST", "/enlaces", {"accion": "descargar", "enlaces": ["https://a.com/x.zip"]},
+                             origen=None, sitio="cross-site")
+    assert respuesta.status == 200 and datos["recibidos"] == 1

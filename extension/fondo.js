@@ -154,7 +154,17 @@ async function leerDeLaPestana(idPestana, funcion) {
 async function capturarPagina(pestana, funcion = enlacesDeLaPagina) {
   try {
     const { titulo, urls } = await leerDeLaPestana(pestana.id, funcion);
-    await enviar("capturar", urls.filter(esWeb).map((url) => ({ url })), titulo, pestana.id);
+    // Cada enlace va con tu sesión (las cookies de SU web) y con la página como Referer:
+    // así el capturador comprueba y baja, por ejemplo, un vídeo de YouTube con límite de
+    // edad como si fueras tú. Las cookies se leen una vez por web (no una por enlace).
+    const porWeb = new Map();
+    const enlaces = [];
+    for (const url of urls.filter(esWeb)) {
+      const web = new URL(url).host;
+      if (!porWeb.has(web)) porWeb.set(web, await cookiesDe(url));
+      enlaces.push({ url, referer: pestana.url || "", cookies: porWeb.get(web) });
+    }
+    await enviar("capturar", enlaces, titulo, pestana.id);
   } catch (error) {
     // Páginas del propio navegador (chrome://, la tienda de extensiones...) no se dejan leer.
     avisar(texto("no_leer_pagina", error.message));

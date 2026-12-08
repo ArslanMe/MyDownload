@@ -20,13 +20,15 @@ SEGURIDAD. Cualquier página web que visites también puede intentar hacer petic
 fijamos en dos cabeceras que pone EL NAVEGADOR (una página no las puede falsificar):
 
   - Origin: quién hace la petición. Una web pone "https://web.com"; una extensión,
-    "chrome-extension://..." o "moz-extension://...". (Chrome solo la manda en los POST.)
-  - Sec-Fetch-Site: desde dónde. Una web pone "cross-site" o "same-site"; las peticiones
-    de una extensión, "none" (como si las hiciera el propio navegador).
+    "chrome-extension://..." o "moz-extension://..." (o nada: Chrome no lo manda en los
+    GET de una extensión, y Firefox, según el caso, tampoco).
 
-  1. Un Origin de web, o un Sec-Fetch-Site distinto de "none" -> rechazada (403).
+  1. Un Origin de web -> rechazada (403). Una página web SIEMPRE manda Origin en un POST.
   2. Los POST deben ser JSON. Una web no puede mandar JSON a otro sitio sin una
-     "pregunta previa" (OPTIONS), y a esa solo contestamos que sí a las extensiones.
+     "pregunta previa" (OPTIONS), que también lleva Origin: a esa solo contestamos que sí
+     a las extensiones. Así, aceptar lo que llega SIN Origin no abre ninguna puerta a
+     las webs. (Antes mirábamos también Sec-Fetch-Site, pero Firefox lo pone distinto
+     que Chrome en sus extensiones, y el programa no "veía" la extensión de Firefox.)
   3. La cabecera "Host" debe ser 127.0.0.1 o localhost. Así nos protegemos del "DNS
      rebinding" (una web que hace que su dominio apunte a 127.0.0.1).
   4. Límites de tamaño y solo enlaces http(s)://.
@@ -154,9 +156,7 @@ class _Manejador(BaseHTTPRequestHandler):
         if host not in _HOSTS:
             return False
         origen = self.headers.get("Origin")
-        if origen is not None:
-            return bool(_ORIGEN_EXTENSION.match(origen))
-        return self.headers.get("Sec-Fetch-Site", "none") == "none"
+        return origen is None or bool(_ORIGEN_EXTENSION.match(origen))
 
     def _origen_permitido(self) -> str | None:
         """Para la respuesta: el Origin de la extensión, para la cabecera CORS (puede no

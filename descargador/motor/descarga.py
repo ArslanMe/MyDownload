@@ -24,7 +24,7 @@ from urllib.error import HTTPError
 from yt_dlp import YoutubeDL
 from yt_dlp.extractor import gen_extractor_classes
 
-from descargador.motor import archivo, huellas, paginas
+from descargador.motor import archivo, cookies, huellas, paginas
 from descargador.motor.limitador import LIMITADOR
 from descargador.idioma import N_, tr
 
@@ -282,7 +282,9 @@ _DEFINITIVOS = re.compile(
     r"|Private video|video is private|has been removed|no longer available|Ya existe"
     # Los mismos mensajes nuestros, con el programa en inglés (ver recursos/idiomas/en.json).
     r"|web page with no video|checksum does not match|already exists"
-    r"|Cloudflare")
+    r"|Cloudflare"
+    # Límite de edad: reintentar no sirve, hace falta tu sesión (ver explicar_error).
+    r"|confirm your age|límite de edad|age-restricted")
 
 
 def es_error_definitivo(mensaje: str) -> bool:
@@ -317,7 +319,8 @@ def id_de_video(url: str) -> str | None:
     return None
 
 
-def info_de_video(url: str, procesar: bool = True) -> dict:
+def info_de_video(url: str, procesar: bool = True,
+                  sesion: archivo.Sesion = archivo.SIN_SESION) -> dict:
     """Pregunta a yt-dlp por un vídeo SIN descargarlo: título, duración, etc.
     Lanza una excepción si el vídeo no existe o no está disponible.
 
@@ -327,8 +330,19 @@ def info_de_video(url: str, procesar: bool = True) -> dict:
     def preguntar(opciones: dict) -> dict:
         with YoutubeDL(opciones) as ydl:
             return ydl.extract_info(url, download=False, process=procesar)
-    return con_o_sin_cookies(preguntar, {**_opciones_comunes(), "noplaylist": True,
-                                         "skip_download": True})
+    opciones = {**_opciones_comunes(), "noplaylist": True, "skip_download": True}
+    if cabeceras := _cabeceras_de_sesion(sesion):
+        opciones["http_headers"] = cabeceras
+    return con_o_sin_cookies(preguntar, opciones)
+
+
+def _cabeceras_de_sesion(sesion: archivo.Sesion) -> dict:
+    """La sesión del navegador (de la extensión) como cabeceras para yt-dlp. yt-dlp
+    convierte la cabecera Cookie en cookies de ESE dominio: no las manda a otros."""
+    cabeceras = {"Referer": sesion.referer} if sesion.referer else {}
+    if sesion.cookies:
+        cabeceras["Cookie"] = sesion.cookies
+    return cabeceras
 
 
 # Errores al LEER las cookies del navegador. Pasa mucho con Chrome y Edge en Windows:
@@ -346,15 +360,55 @@ def es_error_de_cookies(error: Exception) -> bool:
 def con_o_sin_cookies(funcion: Callable[[dict], object], opciones: dict,
                       al_avisar: Callable[[str], None] | None = None):
     """funcion(opciones), y si falla al leer las cookies del navegador, otra vez sin
-    ellas: mejor bajar sin tu sesión (casi siempre funciona) que no bajar nada."""
-    try:
-        return funcion(opciones)
-    except Exception as error:
-        if "cookiesfrombrowser" not in opciones or not es_error_de_cookies(error):
-            raise
-        if al_avisar:
-            al_avisar(tr("Sin la sesión del navegador: {motivo}", motivo=_motivo(error)))
-        return funcion({k: v for k, v in opciones.items() if k != "cookiesfrombrowser"})
+    ellas: mejor bajar sin tu sesión (casi siempre funciona) que no bajar nada.
+
+    Si importaste cookies (Opciones → Vídeos → "Importar cookies…"), yt-dlp también las
+    usa ("cookiefile"), cada llamada con su propia copia: ver motor/cookies.py.
+
+    Si aun así la web pide iniciar sesión (límite de edad, "no eres un bot"), cambiamos
+    el error de yt-dlp por uno que explica qué hacer (ver explicar_error)."""
+    with cookies.copia_temporal() as archivo_cookies:
+        if archivo_cookies:
+            opciones = {**opciones, "cookiefile": archivo_cookies}
+        try:
+            try:
+                return funcion(opciones)
+            except Exception as error:
+                if "cookiesfrombrowser" not in opciones or not es_error_de_cookies(error):
+                    raise
+                if al_avisar:
+                    al_avisar(tr("Sin la sesión del navegador: {motivo}", motivo=_motivo(error)))
+                return funcion({k: v for k, v in opciones.items() if k != "cookiesfrombrowser"})
+        except Exception as error:
+            explicacion = explicar_error(str(error))
+            if explicacion is None:
+                raise
+            # "from error": el error original queda enlazado (se ve en los registros).
+            raise RuntimeError(f"{explicacion} ({_motivo(error)})") from error
+
+
+# Cuando la web pide tu sesión. yt-dlp dice, p. ej.: "Sign in to confirm your age. This
+# video may be inappropriate for some users." o "Sign in to confirm you're not a bot".
+_ERROR_EDAD = re.compile(r"(?i)confirm your age|age[- ]restricted|inappropriate for some users")
+_ERROR_BOT = re.compile(r"(?i)confirm you.?re not a bot")
+_ERROR_SESION = re.compile(r"(?i)sign in to view|members[- ]only|join this channel|login required")
+
+_COMO_DAR_SESION = N_("Importa tus cookies (Opciones → Vídeos → «Importar cookies…») o "
+                      "captura el enlace con la extensión del navegador.")
+
+
+def explicar_error(mensaje: str) -> str | None:
+    """Si el error es porque la web pide iniciar sesión, una explicación en tu idioma de
+    qué pasa y qué hacer. None si es otro tipo de error."""
+    if _ERROR_EDAD.search(mensaje):
+        motivo = tr("El vídeo tiene límite de edad: hace falta tu sesión iniciada.")
+    elif _ERROR_BOT.search(mensaje):
+        motivo = tr("YouTube pide confirmar que no eres un bot: hace falta tu sesión iniciada.")
+    elif _ERROR_SESION.search(mensaje):
+        motivo = tr("Este vídeo solo se ve con la sesión iniciada.")
+    else:
+        return None
+    return f"{motivo} {tr(_COMO_DAR_SESION)}"
 
 
 @dataclass
@@ -473,12 +527,8 @@ def _descargar_con_yt_dlp(url: str, carpeta: Path, formato: Formato,
         "progress_hooks": [hook],
         "noprogress": True,   # que yt-dlp no pinte su propia barra: ya tenemos la nuestra
     }
-    # La sesión del navegador (de la extensión). yt-dlp convierte la cabecera Cookie en
-    # cookies de ESE dominio, así que tampoco las manda a otros servidores.
-    cabeceras = {"Referer": sesion.referer} if sesion.referer else {}
-    if sesion.cookies:
-        cabeceras["Cookie"] = sesion.cookies
-    if cabeceras:
+    # La sesión del navegador (de la extensión): ver _cabeceras_de_sesion.
+    if cabeceras := _cabeceras_de_sesion(sesion):
         opciones["http_headers"] = cabeceras
     if LIMITADOR.velocidad > 0:
         # Con límite, bloques pequeños y fijos: yt-dlp los agranda solo hasta varios MB,
