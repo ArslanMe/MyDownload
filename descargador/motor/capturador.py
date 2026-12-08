@@ -18,7 +18,8 @@ from urllib.error import HTTPError
 from urllib.parse import unquote, urldefrag, urljoin, urlparse
 
 from descargador.motor import archivo
-from descargador.motor.descarga import es_sitio_de_video, id_de_video, info_de_video
+from descargador.motor.descarga import (es_sitio_de_video, explicar_error, id_de_video,
+                                         info_de_video)
 from descargador.motor.listas import es_canal, leer_canal, leer_lista, tipo_enlace
 from descargador.idioma import N_, tr
 
@@ -58,6 +59,10 @@ class Enlace:
     huella: str = ""                   # SHA-256 publicado (p. ej. en una Release de GitHub)
     carpeta_relativa: str = ""         # subcarpeta dentro del paquete ("Index of": su árbol)
     ya_en_lista: bool = False          # ya está en la lista de descargas (lo marca la interfaz)
+    # La sesión del navegador para este enlace (la manda la extensión al capturar una
+    # página): sirve para comprobarlo y, luego, para descargarlo. Solo en memoria.
+    referer: str = ""
+    cookies: str = ""
 
     @property
     def es_video_web(self) -> bool:
@@ -147,7 +152,7 @@ def capturar_enlaces(titulo: str, urls: list[str]) -> Captura:
         if not absoluto.startswith(("http://", "https://")):
             continue  # mailto:, javascript:...
         enlace = _clasificar(absoluto)
-        if enlace is None:
+        if enlace is None or _es_navegacion(absoluto):
             continue
         # Para los vídeos, la "identidad" es el id del vídeo (embed y watch son el
         # mismo); para los archivos, el propio enlace.
@@ -355,6 +360,20 @@ def _capturar_canal(url: str) -> Captura:
     return Captura(canal.titulo, enlaces, es_lista=True, grupos=grupos)
 
 
+def _sesion(enlace: Enlace) -> "archivo.Sesion":
+    return archivo.Sesion(enlace.referer, enlace.cookies)
+
+
+def _es_navegacion(url: str) -> bool:
+    """¿Es un enlace del MENÚ de una web de vídeo, no un vídeo? En YouTube, yt-dlp "sabe
+    leer" casi cualquier dirección (la portada, las suscripciones, un canal...), pero en
+    una página capturada solo interesan los vídeos y las listas de reproducción."""
+    clave = (id_de_video(url) or "").split(":", 1)[0]
+    if not clave.startswith("Youtube") or clave == "Youtube":
+        return False                     # no es YouTube, o es un vídeo de verdad
+    return not (clave == "YoutubeTab" and "list=" in url)    # una lista sí interesa
+
+
 def _clasificar(url: str) -> Enlace | None:
     """Decide si un enlace de la página merece aparecer. Nos quedamos con:
       - vídeos de webs que yt-dlp conoce (p. ej. un YouTube incrustado);
@@ -459,13 +478,14 @@ def comprobar(enlace: Enlace) -> Enlace:
     """
     if enlace.es_video_web:
         return _comprobar_video(enlace)
+    sesion = _sesion(enlace)
     try:
         try:
-            respuesta = archivo.abrir(enlace.url, "HEAD", TIEMPO_COMPROBACION)
+            respuesta = archivo.abrir(enlace.url, "HEAD", TIEMPO_COMPROBACION, sesion=sesion)
         except HTTPError as error:
             if error.code not in (403, 405, 501):
                 raise
-            respuesta = archivo.abrir(enlace.url, "GET", TIEMPO_COMPROBACION)
+            respuesta = archivo.abrir(enlace.url, "GET", TIEMPO_COMPROBACION, sesion=sesion)
         with respuesta:
             _rellenar_con_cabeceras(enlace, respuesta)
     except HTTPError as error:
@@ -490,9 +510,13 @@ def _comprobar_video(enlace: Enlace) -> Enlace:
     if enlace.nombre != enlace.url:
         return enlace
     try:
-        info = info_de_video(enlace.url, procesar=False)
+        info = info_de_video(enlace.url, procesar=False, sesion=_sesion(enlace))
     except Exception as error:  # noqa: BLE001 - yt-dlp lanza varios tipos de error
         enlace.detalle = str(error).replace("ERROR: ", "").strip().splitlines()[0]
+        # con_o_sin_cookies ya cambia los "inicia sesión" por una explicación, salvo si el
+        # error llega por otro camino: lo explicamos aquí también.
+        if (explicacion := explicar_error(enlace.detalle)) and explicacion not in enlace.detalle:
+            enlace.detalle = f"{explicacion} ({enlace.detalle})"
         # "Fuera de línea" SOLO si el vídeo de verdad no está (borrado, privado...). Otros
         # fallos (YouTube pide "confirma que no eres un bot", sin conexión, no se pudieron
         # leer las cookies del navegador...) no dicen nada del vídeo: queda "No

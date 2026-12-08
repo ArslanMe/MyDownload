@@ -571,10 +571,23 @@ def test_pedido_de_capturar_va_al_capturador(ventana, servidor, monkeypatch):
 
     # Sin internet: la comprobación de cada enlace (que con YouTube preguntaría a la web)
     # se sustituye por una que contesta al momento.
-    monkeypatch.setattr(hilo_capturador, "comprobar", lambda enlace: enlace)
+    # De paso apuntamos con qué sesión se comprueba cada enlace.
+    sesiones = {}
 
-    urls = [f"{servidor.base}/doc.pdf", f"{servidor.base}/menu", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"]
-    ventana.al_recibir_pedido(Pedido("capturar", [EnlaceRecibido(u) for u in urls], "Mi página"))
+    def comprobar(enlace):
+        sesiones[enlace.url] = (enlace.referer, enlace.cookies)
+        return enlace
+    monkeypatch.setattr(hilo_capturador, "comprobar", comprobar)
+
+    urls = [f"{servidor.base}/doc.pdf", f"{servidor.base}/menu", "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            # Los enlaces de navegación de YouTube (inicio, suscripciones, un canal) no
+            # son vídeos de esa página: se quedan fuera.
+            "https://www.youtube.com/", "https://www.youtube.com/feed/subscriptions",
+            "https://www.youtube.com/@uncanal"]
+    pagina = f"{servidor.base}/pagina"
+    ventana.al_recibir_pedido(Pedido("capturar", [
+        EnlaceRecibido(u, referer=pagina, cookies="sesion=abc" if u.endswith(".pdf") else "")
+        for u in urls], "Mi página"))
     assert ventana.pestanas.currentWidget() is ventana.capturador
     arbol = ventana.capturador.arbol
     esperar(lambda: arbol.topLevelItemCount() and arbol.topLevelItem(0).childCount())
@@ -584,6 +597,8 @@ def test_pedido_de_capturar_va_al_capturador(ventana, servidor, monkeypatch):
     nombres = sorted(paquete.child(i).text(0) for i in range(paquete.childCount()))
     assert len(nombres) == 2 and "doc.pdf" in nombres
     esperar(lambda: not ventana.capturador.hilos)   # que no quede ningún hilo trabajando
+    # Cada enlace se comprobó con la sesión que mandó la extensión.
+    assert sesiones[f"{servidor.base}/doc.pdf"] == (pagina, "sesion=abc")
     ventana.capturador.vaciar()
 
 
@@ -853,3 +868,30 @@ def test_yt_dlp_nuevo_y_reiniciar(ventana, monkeypatch):
     (argumentos,) = lanzados
     assert "--esperar" in argumentos and str(__import__("os").getpid()) in argumentos
     assert salidas == [1]
+
+
+def test_importar_y_quitar_cookies_en_opciones(ventana, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from descargador.motor import cookies
+    from descargador.ui import opciones
+
+    monkeypatch.setattr(cookies, "ARCHIVO_COOKIES", tmp_path / "cookies.txt")
+    exportado = tmp_path / "youtube.json"
+    exportado.write_text('[{"domain": ".youtube.com", "name": "SID", "value": "x", '
+                         '"expirationDate": 2000000000}]', encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(exportado), ""))
+    avisos = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *a: avisos.append(a[2]))
+
+    def probar(dialogo):
+        assert not dialogo.quitar_cookies.isEnabled()
+        dialogo._importar_cookies()
+        assert cookies.cuantas() == 1 and "1" in dialogo.estado_cookies.text()
+        assert dialogo.quitar_cookies.isEnabled() and avisos
+        dialogo._quitar_cookies()
+        assert not cookies.hay_cookies() and not dialogo.quitar_cookies.isEnabled()
+        return opciones.DialogoOpciones.Rejected
+    monkeypatch.setattr(opciones.DialogoOpciones, "exec", probar)
+    ventana.abrir_opciones()
+    assert avisos[0].startswith("Importadas 1 cookies")   # y el diálogo de verdad se abrió

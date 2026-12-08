@@ -31,9 +31,12 @@ class HiloCapturador(QThread):
     comprobado = Signal(int, object)  # índice del enlace en la Captura, Enlace ya comprobado
     fallido = Signal(str)             # mensaje de error
 
-    def __init__(self, urls: list[str], titulo: str | None = None) -> None:
+    def __init__(self, urls: list[str], titulo: str | None = None,
+                 sesiones: dict[str, tuple[str, str]] | None = None) -> None:
         super().__init__()
         self.urls = urls     # uno o varios enlaces; varios se juntan en un paquete
+        # {enlace: (referer, cookies)}: la sesión del navegador de cada enlace (extensión).
+        self.sesiones = sesiones or {}
         # Con título: los enlaces ya vienen sacados de una página (la extensión del
         # navegador) y no hay que entrar en ellos, solo clasificarlos.
         self.titulo = titulo
@@ -55,6 +58,9 @@ class HiloCapturador(QThread):
             texto = str(error).replace("ERROR: ", "").strip() or type(error).__name__
             self.fallido.emit(texto.splitlines()[0])
             return
+        for enlace in captura.enlaces:
+            referer, cookies = self.sesiones.get(enlace.url, ("", ""))
+            enlace.referer, enlace.cookies = referer, cookies
         self.capturado.emit(captura)
 
         # Solo comprobamos lo que no se sabe ya (un enlace directo llega comprobado).

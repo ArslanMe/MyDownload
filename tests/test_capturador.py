@@ -147,7 +147,7 @@ def test_carpeta_index_of_con_subcarpetas(tmp_path):
      None, "No comprobado"),
 ])
 def test_comprobar_video_distingue_los_errores(monkeypatch, error, disponible, estado):
-    def falla(url, procesar=True):
+    def falla(url, procesar=True, sesion=None):
         raise RuntimeError(error)
     monkeypatch.setattr(capturador, "info_de_video", falla)
     enlace = capturador._enlace_video("https://youtu.be/abc", "https://youtu.be/abc")
@@ -208,3 +208,110 @@ def test_canal_en_secciones(monkeypatch):
     recetas = captura.enlaces[captura.grupos[2][1][0]]
     assert recetas.tipo == capturador.TIPO_LISTA and recetas.nombre == "Recetas" and recetas.disponible
     assert captura.enlaces[0].carpeta_relativa == "Vídeos" and captura.enlaces[2].carpeta_relativa == "Shorts"
+
+
+# ---------------------------------------------------------------- tu sesión (cookies)
+def test_comprobar_video_con_la_sesion_de_la_extension(monkeypatch):
+    """Las cookies que manda la extensión llegan a yt-dlp como cabeceras."""
+    vistas = []
+
+    def info(url, procesar=True, sesion=None):
+        vistas.append(sesion)
+        return {"title": "Vídeo con límite de edad"}
+    monkeypatch.setattr(capturador, "info_de_video", info)
+    enlace = capturador._enlace_video("https://youtu.be/abc", "https://youtu.be/abc")
+    enlace.referer, enlace.cookies = "https://www.youtube.com/", "SID=1; HSID=2"
+    capturador._comprobar_video(enlace)
+    assert enlace.disponible is True
+    assert vistas[0].cookies == "SID=1; HSID=2" and vistas[0].referer == "https://www.youtube.com/"
+
+    from descargador.motor.descarga import _cabeceras_de_sesion
+    assert _cabeceras_de_sesion(vistas[0]) == {"Referer": "https://www.youtube.com/",
+                                               "Cookie": "SID=1; HSID=2"}
+
+
+def test_explicar_errores_de_sesion():
+    from descargador.motor.descarga import con_o_sin_cookies, es_error_definitivo, explicar_error
+    edad = "ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users."
+    assert "límite de edad" in explicar_error(edad) and "Importar cookies" in explicar_error(edad)
+    assert "bot" in explicar_error("Sign in to confirm you’re not a bot")
+    assert explicar_error("HTTP Error 404: Not Found") is None
+
+    def falla(opciones):
+        raise RuntimeError(edad)
+    with pytest.raises(RuntimeError) as error:
+        con_o_sin_cookies(falla, {})
+    # El mensaje explica qué hacer, conserva el original y no se reintenta (no serviría).
+    assert "límite de edad" in str(error.value) and "inappropriate" in str(error.value)
+    assert es_error_definitivo(str(error.value))
+    assert not es_error_definitivo("Sign in to confirm you’re not a bot")
+
+
+NETSCAPE = """# Netscape HTTP Cookie File
+.youtube.com\tTRUE\t/\tTRUE\t2000000000\tSID\tabc
+#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t2000000000\tHSID\tdef
+línea rota
+"""
+
+JSON_COOKIE_EDITOR = [
+    {"domain": ".youtube.com", "hostOnly": False, "path": "/", "secure": True,
+     "expirationDate": 2000000000.5, "name": "SID", "value": "abc"},
+    {"domain": "www.youtube.com", "hostOnly": True, "path": "/", "secure": True,
+     "session": True, "name": "PREF", "value": "hl=es"},     # de sesión: sin caducidad
+    {"domain": "x.com", "value": "sin nombre"},              # no vale: se salta
+]
+
+
+@pytest.mark.parametrize("texto,esperadas", [
+    (NETSCAPE, 2),
+    (json.dumps(JSON_COOKIE_EDITOR), 2),
+    ("\ufeff" + json.dumps({"cookies": JSON_COOKIE_EDITOR}), 2),   # con BOM y envueltas
+])
+def test_importar_cookies(tmp_path, monkeypatch, texto, esperadas):
+    from http.cookiejar import MozillaCookieJar
+    from descargador.motor import cookies
+    monkeypatch.setattr(cookies, "ARCHIVO_COOKIES", tmp_path / "datos" / "cookies.txt")
+    exportado = tmp_path / "exportado.txt"
+    exportado.write_text(texto, encoding="utf-8")
+
+    assert not cookies.hay_cookies() and cookies.cuantas() == 0
+    assert cookies.importar_cookies(exportado) == esperadas
+    assert cookies.cuantas() == esperadas
+    # yt-dlp lo lee con MozillaCookieJar: tiene que entenderlo igual.
+    frasco = MozillaCookieJar(str(cookies.ARCHIVO_COOKIES))
+    frasco.load(ignore_discard=True)
+    assert {c.name for c in frasco} >= {"SID"}
+    assert all(c.domain.endswith("youtube.com") for c in frasco)
+
+    # Cada llamada a yt-dlp usa una copia que se borra al acabar.
+    with cookies.copia_temporal() as copia:
+        assert Path(copia).read_text() == cookies.ARCHIVO_COOKIES.read_text()
+    assert not Path(copia).exists()
+
+    cookies.quitar_cookies()
+    assert not cookies.hay_cookies()
+    with cookies.copia_temporal() as copia:
+        assert copia is None
+
+
+def test_importar_cookies_no_validas(tmp_path, monkeypatch):
+    from descargador.motor import cookies
+    monkeypatch.setattr(cookies, "ARCHIVO_COOKIES", tmp_path / "cookies.txt")
+    for texto in ("hola, esto no son cookies", "[1, 2, 3]", "{roto"):
+        exportado = tmp_path / "x.txt"
+        exportado.write_text(texto, encoding="utf-8")
+        with pytest.raises(ValueError):
+            cookies.importar_cookies(exportado)
+    assert not cookies.hay_cookies()
+
+
+def test_yt_dlp_recibe_las_cookies_importadas(tmp_path, monkeypatch):
+    from descargador.motor import cookies
+    from descargador.motor.descarga import con_o_sin_cookies
+    monkeypatch.setattr(cookies, "ARCHIVO_COOKIES", tmp_path / "cookies.txt")
+    exportado = tmp_path / "e.txt"
+    exportado.write_text(NETSCAPE, encoding="utf-8")
+    cookies.importar_cookies(exportado)
+    vistas = []
+    con_o_sin_cookies(lambda o: vistas.append(Path(o["cookiefile"]).read_text()), {})
+    assert "SID\tabc" in vistas[0]
