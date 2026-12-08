@@ -1,7 +1,6 @@
 """El aforo de conexiones por servidor, compartido por todas las descargas."""
 import tempfile
 import threading
-import time
 from pathlib import Path
 
 from descargador.motor import archivo
@@ -17,9 +16,10 @@ def test_aprende_el_aforo_y_lo_sube_con_el_tiempo(monkeypatch):
             permisos.rechazo("web.com")       # con 3 abiertas, rechazó: acepta 2
     assert permisos.aforo("web.com") == 2
     assert permisos.aforo("otra.com") is None  # cada servidor, lo suyo
-    # Pasado un rato sin rechazos, se prueba con una más.
-    monkeypatch.setattr(archivo.PermisosPorServidor, "SUBIR_CADA", 0.0)
-    time.sleep(0.01)
+    # Pasado un rato sin rechazos, se prueba con una más. ("Un rato" = -1 s: ya ha pasado
+    # seguro. Con 0 s y una pausa corta fallaba a veces en Windows, cuyo reloj avanza a
+    # saltos de ~15 ms: podía no haber avanzado nada.)
+    monkeypatch.setattr(archivo.PermisosPorServidor, "SUBIR_CADA", -1.0)
     with permisos.conexion("web.com", parar):
         pass
     assert permisos.aforo("web.com") >= 3
