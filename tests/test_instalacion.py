@@ -118,3 +118,24 @@ def test_copia_de_la_extension(tmp_path):
     (destino / "manifest.json").write_text(json.dumps(viejo), encoding="utf-8")
     assert extension.actualizar_copia(incluida, destino)
     assert extension.version_de(destino) == manifiesto["version"]
+
+
+def test_esperar_a_que_termine():
+    inicio = time.monotonic()
+    proceso = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1)"])
+    # En Linux, un hijo que termina queda "zombi" (y sigue existiendo) hasta que su padre
+    # lo recoge con wait(): lo recogemos en paralelo, como pasaría con un proceso ajeno.
+    import threading
+    threading.Thread(target=proceso.wait, daemon=True).start()
+    instalacion.esperar_a_que_termine(proceso.pid, segundos=20)
+    assert 0.5 < time.monotonic() - inicio < 15
+
+
+def test_no_vuelve_a_bajar_el_yt_dlp_pendiente(monkeypatch):
+    from descargador.motor import actualizador
+    monkeypatch.setattr(actualizador, "_consultar_pypi", lambda paquete, version="": {"info": {"version": "2026.12.6"}})
+    monkeypatch.setattr(actualizador, "_leer_estado", lambda: {})
+    assert actualizador.buscar_actualizacion("2026.11.23") == "2026.12.6"
+    # Ya descargado (falta reiniciar para usarlo): no se vuelve a bajar cada 6 horas.
+    monkeypatch.setattr(actualizador, "_leer_estado", lambda: {"version": "2026.12.6"})
+    assert actualizador.buscar_actualizacion("2026.11.23") is None

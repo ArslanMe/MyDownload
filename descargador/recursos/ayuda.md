@@ -50,9 +50,16 @@ Si el enlace es de un vídeo que está dentro de una lista (`watch?v=…&list=�
 
 ## Listas y canales
 
-Pega el enlace de una lista o de un canal de YouTube. El programa lee el índice (sin descargar nada todavía), te dice cuántos vídeos tiene y, si aceptas, añade **cada vídeo como una descarga propia**, en una subcarpeta con el nombre de la lista.
+Pega el enlace de una lista de YouTube. El programa lee el índice (sin descargar nada todavía), te dice cuántos vídeos tiene y, si aceptas, añade **cada vídeo como una descarga propia**, en una subcarpeta con el nombre de la lista.
 
 Los vídeos privados o borrados de la lista se saltan solos.
+
+**Canales:** pega el enlace de un canal (`youtube.com/@nombre`) en el **Capturador de enlaces** y verás **un paquete por sección**: **Vídeos**, **Shorts**, **Directos** y **Listas de reproducción** (las que el canal tenga). Marca lo que quieras:
+
+- Los vídeos van a `Canal\Vídeos`, `Canal\Shorts`…
+- Cada **lista** es una fila: al añadirla, se leen sus vídeos y van a `Canal\Nombre de la lista`.
+
+Si pegas una pestaña concreta (`youtube.com/@nombre/videos`), se trata como una lista normal.
 
 ## Subtítulos, carátula y cookies
 
@@ -225,9 +232,9 @@ En **Opciones → Apariencia → Tema**:
 
 ## Actualizaciones
 
-- **yt-dlp** (el motor de los vídeos) se actualiza solo: al abrir, el programa busca una versión nueva y la usa a partir del siguiente arranque. Mantenerlo al día es importante, porque las webs de vídeo cambian a menudo.
+- **yt-dlp** (el motor de los vídeos) se actualiza solo: el programa busca una versión nueva **al abrirse y cada 6 horas**. Cuando la descarga, aparece **"⟳ Reiniciar para usar yt-dlp X"** abajo en la barra de estado (y un aviso): púlsalo y el programa se cierra y se vuelve a abrir ya con la versión nueva. Mantenerlo al día es importante: **cuando YouTube cambia algo, los vídeos dejan de detectarse hasta que yt-dlp publica un arreglo** (suele tardar uno o dos días), y con esto lo tendrás en cuanto salga. **Deno** y **FFmpeg** se ponen al día con cada versión nueva del propio programa.
 - **El propio programa**: si hay una versión nueva, aparece **"⬆ Versión X disponible"** abajo en la barra de estado. Al pulsarlo ves las novedades y el botón **Actualizar ahora**: el programa descarga la versión nueva (el instalador si lo instalaste, el `.zip` si es portable), comprueba que llega bien, se cierra, se actualiza y se vuelve a abrir. Si lo instalaste, verás la **ventana de progreso del instalador**: espera a que termine (no abras el programa mientras tanto; si lo haces, te dirá que se está instalando). Al abrirse dice **"Actualizado a la versión X"**; si algo falló, te avisa con el motivo y dónde está el registro.
-- **Ayuda → Buscar actualizaciones ahora…** lo comprueba en el momento.
+- **Ayuda → Buscar actualizaciones ahora…** comprueba en el momento el programa **y yt-dlp**.
 - **Ayuda → Buscar actualizaciones al iniciar** activa o desactiva la comprobación automática al abrir.
 
 ## Atajos de teclado

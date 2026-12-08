@@ -99,6 +99,10 @@ def buscar_actualizacion(version_actual: str) -> str | None:
     """Pregunta a PyPI cuál es la última versión. Devuelve esa versión si es más
     nueva que `version_actual`, o None si ya estamos al día."""
     ultima = _consultar_pypi("yt-dlp")["info"]["version"]
+    # Si ya la bajamos (y solo falta reiniciar para usarla), no la volvemos a bajar.
+    descargada = _leer_estado().get("version")
+    if descargada and not _es_mas_nueva(ultima, descargada):
+        return None
     return ultima if _es_mas_nueva(ultima, version_actual) else None
 
 

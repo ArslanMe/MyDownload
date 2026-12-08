@@ -19,7 +19,7 @@ from urllib.parse import unquote, urldefrag, urljoin, urlparse
 
 from descargador.motor import archivo
 from descargador.motor.descarga import es_sitio_de_video, id_de_video, info_de_video
-from descargador.motor.listas import leer_lista, tipo_enlace
+from descargador.motor.listas import es_canal, leer_canal, leer_lista, tipo_enlace
 from descargador.idioma import N_, tr
 
 # Tipos de archivo según su extensión. Es lo que verá el usuario en la columna "Tipo".
@@ -40,6 +40,7 @@ TIPO_DE_EXTENSION = {ext: tipo for tipo, exts in TIPOS.items() for ext in exts}
 TIPO_VIDEO_WEB = N_("Vídeo web")   # p. ej. un enlace de YouTube: lo baja yt-dlp
 TIPO_OTRO = N_("Otro")
 TIPO_ARCHIVO = N_("Archivo")       # cualquier archivo de una Release o de una carpeta
+TIPO_LISTA = N_("Lista de reproducción")   # una lista entera (de un canal): se lee al añadirla
 
 MAX_HTML = 5 * 1024 * 1024     # no leemos páginas de más de 5 MB
 TIEMPO_COMPROBACION = 15       # segundos de espera por cada comprobación
@@ -69,6 +70,9 @@ class Captura:
     titulo: str
     enlaces: list[Enlace] = field(default_factory=list)
     es_lista: bool = False      # True si va a una subcarpeta con el título (listas, carpetas)
+    # Si viene repartida en varios paquetes (las secciones de un canal): [(título, índices
+    # de sus enlaces)]. None = un solo paquete (o los que salgan de agrupar volúmenes).
+    grupos: list[tuple[str, list[int]]] | None = None
 
 
 # --------------------------------------------------------------------------
@@ -80,7 +84,10 @@ def capturar(url: str) -> Captura:
     # Una Release de GitHub: sus archivos vienen de la API, con tamaño y huella.
     if (release := _RELEASE_GITHUB.match(url)) is not None:
         return _capturar_release(*release.groups())
-    # Listas y canales de YouTube: reutilizamos lo que ya hace listas.py.
+    # Un canal entero: un paquete por sección (Vídeos, Shorts, Directos, Listas).
+    if es_canal(url):
+        return _capturar_canal(url)
+    # Listas (y pestañas concretas de un canal): reutilizamos lo que ya hace listas.py.
     if tipo_enlace(url) == "lista":
         lista = leer_lista(url)
         return Captura(lista.titulo,
@@ -324,6 +331,28 @@ def agrupar_volumenes(enlaces: list[Enlace]) -> tuple[list[tuple[str, list[int]]
         resultado.append((f"{nombre} ({len(indices)} partes)", indices))
     resto = [i for i in range(len(enlaces)) if i not in usados]
     return resultado, resto
+
+
+def _capturar_canal(url: str) -> Captura:
+    """Las secciones de un canal como paquetes. Los vídeos de cada sección irán a la
+    subcarpeta "Canal/Sección"; cada lista de reproducción es UNA fila: al añadirla a
+    descargas se leen sus vídeos (y van a "Canal/Nombre de la lista")."""
+    canal = leer_canal(url)
+    enlaces, grupos = [], []
+    for seccion in canal.secciones:
+        nombre = tr(seccion.titulo)
+        indices = []
+        for entrada in seccion.entradas:
+            if seccion.son_listas:
+                enlace = Enlace(url=entrada.url, nombre=entrada.titulo or entrada.url, tipo=TIPO_LISTA,
+                                servidor=_servidor(entrada.url), disponible=True)
+            else:
+                enlace = _enlace_video(entrada.url, entrada.titulo)
+                enlace.carpeta_relativa = nombre
+            indices.append(len(enlaces))
+            enlaces.append(enlace)
+        grupos.append((f"{canal.titulo} · {nombre} ({len(indices)})", indices))
+    return Captura(canal.titulo, enlaces, es_lista=True, grupos=grupos)
 
 
 def _clasificar(url: str) -> Enlace | None:

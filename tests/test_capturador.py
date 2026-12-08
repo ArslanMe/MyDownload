@@ -174,3 +174,37 @@ def test_sin_cookies_si_no_se_pueden_leer():
         raise RuntimeError("Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies")
     with pytest.raises(RuntimeError, match="not a bot"):
         con_o_sin_cookies(anti_bots, {"cookiesfrombrowser": ("firefox",)})
+
+
+# ---------------------------------------------------------------- canales de YouTube
+def test_canal_en_secciones(monkeypatch):
+    """Un canal: un paquete por sección (Vídeos, Shorts, Directos, Listas), cada vídeo a
+    "Canal/Sección" y cada lista como una fila de tipo "Lista de reproducción"."""
+    from descargador.motor import listas
+
+    def video(n):
+        return {"_type": "url", "url": f"https://www.youtube.com/watch?v=v{n:010d}", "title": f"Vídeo {n}"}
+    pestanas = {
+        "videos": {"channel": "Mi Canal", "entries": [video(1), video(2)]},
+        "shorts": {"channel": "Mi Canal", "entries": [video(3)]},
+        "playlists": {"channel": "Mi Canal", "entries": [
+            {"_type": "url", "url": "https://www.youtube.com/playlist?list=PLuno", "title": "Recetas"}]},
+    }
+
+    def indice(url):
+        pestana = url.rsplit("/", 1)[-1]
+        if pestana not in pestanas:
+            raise RuntimeError("This channel does not have a streams tab")   # como yt-dlp
+        return pestanas[pestana]
+    monkeypatch.setattr(listas, "_indice", indice)
+
+    assert listas.es_canal("https://www.youtube.com/@MiCanal")
+    assert not listas.es_canal("https://www.youtube.com/@MiCanal/videos")   # una pestaña: lista normal
+    captura = capturador.capturar("https://www.youtube.com/@MiCanal")
+    assert captura.titulo == "Mi Canal" and captura.es_lista
+    titulos = [t for t, _ in captura.grupos]
+    assert titulos == ["Mi Canal · Vídeos (2)", "Mi Canal · Shorts (1)",
+                       "Mi Canal · Listas de reproducción (1)"]          # sin "Directos": no tiene
+    recetas = captura.enlaces[captura.grupos[2][1][0]]
+    assert recetas.tipo == capturador.TIPO_LISTA and recetas.nombre == "Recetas" and recetas.disponible
+    assert captura.enlaces[0].carpeta_relativa == "Vídeos" and captura.enlaces[2].carpeta_relativa == "Shorts"

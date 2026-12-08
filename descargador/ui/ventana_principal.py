@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from PySide6.QtCore import QItemSelectionModel, QPointF, QSettings, Qt, QThread, QTimer, QUrl
+from PySide6.QtCore import QItemSelectionModel, QPointF, QProcess, QSettings, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import (
     QAction,
     QCloseEvent,
@@ -116,7 +116,7 @@ from descargador.ui.huella import DialogoHuella
 from descargador.ui.formatos import DialogoFormatos, HiloFormatos
 from descargador.ui.progreso import DialogoProgreso
 from descargador.ui.hilo_descarga import HiloDescarga
-from descargador.motor.capturador import formatear_tamano
+from descargador.motor.capturador import TIPO_LISTA, formatear_tamano
 from descargador.idioma import N_, tr
 
 # Columnas de la tabla. Guardamos los índices en constantes para no usar "números mágicos".
@@ -202,6 +202,7 @@ AJUSTE_INCRUSTAR = "videos/incrustar_subtitulos"
 AJUSTE_CARATULA = "videos/caratula"
 AJUSTE_BUSCAR_VERSIONES = "programa/buscar_versiones"
 AJUSTE_EXTENSION = "extension/activada"
+BUSCAR_YT_DLP_CADA = 6 * 60 * 60 * 1000     # milisegundos: cada 6 horas
 AJUSTE_IDIOMA = "apariencia/idioma"      # lo lee main.py al arrancar
 AJUSTE_DESCOMPRIMIR = "descomprimir/al_terminar"
 AJUSTE_DESC_SUBCARPETA = "descomprimir/subcarpeta"
@@ -454,6 +455,12 @@ class VentanaPrincipal(QMainWindow):
         self.boton_version.setVisible(False)
         self.boton_version.clicked.connect(lambda: self._mostrar_version_nueva(self.version_nueva))
         self.statusBar().addPermanentWidget(self.boton_version)
+        # "⟳ Reiniciar para usar yt-dlp X": aparece cuando se ha descargado uno nuevo.
+        self.boton_reiniciar = QPushButton()
+        self.boton_reiniciar.setFlat(True)
+        self.boton_reiniciar.setVisible(False)
+        self.boton_reiniciar.clicked.connect(self.reiniciar)
+        self.statusBar().addPermanentWidget(self.boton_reiniciar)
         self.etiqueta_version = QLabel(tr('yt-dlp {version_yt_dlp}', version_yt_dlp=version_yt_dlp))
         self.statusBar().addPermanentWidget(self.etiqueta_version)
         self._mostrar_carpeta()
@@ -473,15 +480,14 @@ class VentanaPrincipal(QMainWindow):
         # Al cambiar de tema, el capturador repinta sus colores (verde/rojo).
         self.gestor_tema.cambiado.connect(self.capturador.repintar_colores)
 
-        # Buscamos actualizaciones de yt-dlp en segundo plano nada más abrir.
-        self.hilo_actualizacion = HiloActualizacion(version_yt_dlp)
-        self.hilo_actualizacion.actualizado.connect(self.al_actualizar_yt_dlp)
-        self.hilo_actualizacion.al_dia.connect(
-            lambda: self.statusBar().showMessage(tr("yt-dlp está al día"), 5000))
-        self.hilo_actualizacion.fallido.connect(
-            lambda error: self.statusBar().showMessage(
-                tr('No se pudo buscar actualizaciones de yt-dlp: {error}', error=error), 8000))
-        self.hilo_actualizacion.start()
+        # yt-dlp: buscamos versión nueva al abrir y, después, cada 6 horas (el programa
+        # puede pasar días abierto en la bandeja, y YouTube cambia a menudo).
+        self.version_yt_dlp = version_yt_dlp
+        self.hilo_actualizacion: HiloActualizacion | None = None
+        self._buscar_yt_dlp()
+        self.reloj_yt_dlp = QTimer(self)
+        self.reloj_yt_dlp.timeout.connect(self._buscar_yt_dlp)
+        self.reloj_yt_dlp.start(BUSCAR_YT_DLP_CADA)
 
         # Y, si está activado, si hay una versión nueva del propio programa.
         if self.ajustes.value(AJUSTE_BUSCAR_VERSIONES, True, type=bool):
@@ -614,7 +620,8 @@ class VentanaPrincipal(QMainWindow):
         menu.addAction(self.accion_ayuda)
         menu.addAction(tr("Extensión del navegador…"), lambda: DialogoExtension(self).exec())
         menu.addSeparator()
-        menu.addAction(tr("Buscar actualizaciones ahora…"), lambda: self.buscar_version(silencioso=False))
+        menu.addAction(tr("Buscar actualizaciones ahora…"),
+                       lambda: (self.buscar_version(silencioso=False), self._buscar_yt_dlp(manual=True)))
         # Casilla dentro del menú (checkable): la misma preferencia que en Opciones.
         self.accion_buscar_al_iniciar = QAction(tr("Buscar actualizaciones al iniciar"), self)
         self.accion_buscar_al_iniciar.setCheckable(True)
@@ -844,6 +851,11 @@ class VentanaPrincipal(QMainWindow):
                 # De una carpeta "Index of": respetamos su árbol (docs/viejos/...).
                 for parte in Path(enlace.carpeta_relativa).parts:
                     carpeta = carpeta_para_lista(carpeta, parte)
+                if enlace.tipo == TIPO_LISTA:
+                    # Una lista entera (de un canal): se leen sus vídeos y van a su
+                    # subcarpeta. Sin preguntar: ya la elegiste en el capturador.
+                    self._leer_lista(enlace.url, carpeta, formato, preguntar=False, empezar=empezar)
+                    continue
                 nombre = Path(enlace.nombre).name if enlace.carpeta_relativa else enlace.nombre
                 self._encolar(nombre, enlace.url, carpeta, formato,
                               directo=not enlace.es_video_web, es_video=enlace.es_video_web,
@@ -924,16 +936,18 @@ class VentanaPrincipal(QMainWindow):
 
     # ---- Listas de reproducción ----
 
-    def _leer_lista(self, url: str, carpeta: Path, formato: Formato) -> None:
+    def _leer_lista(self, url: str, carpeta: Path, formato: Formato, preguntar: bool = True,
+                    empezar: bool = True) -> None:
         hilo = HiloAnalisis(url, carpeta, formato)
-        hilo.listo.connect(self.al_leer_lista)
+        hilo.listo.connect(lambda lista, c, f, p=preguntar, e=empezar: self.al_leer_lista(lista, c, f, p, e))
         hilo.fallido.connect(self.al_fallar_lista)
         hilo.finished.connect(lambda: self._al_terminar_analisis(hilo))
         self.hilos_analisis.add(hilo)
         hilo.start()
         self.statusBar().showMessage(tr("Leyendo la lista de reproducción…"))
 
-    def al_leer_lista(self, lista: Lista, carpeta: Path, formato: Formato) -> None:
+    def al_leer_lista(self, lista: Lista, carpeta: Path, formato: Formato, preguntar: bool = True,
+                      empezar: bool = True) -> None:
         if self.cerrando:
             return
         self.statusBar().clearMessage()
@@ -941,7 +955,9 @@ class VentanaPrincipal(QMainWindow):
             QMessageBox.information(self, tr("Lista vacía"), tr("No se encontró ningún vídeo disponible."))
             return
 
-        if lista.es_lista:
+        if lista.es_lista and not preguntar:
+            carpeta = carpeta_para_lista(carpeta, lista.titulo)
+        elif lista.es_lista:
             n = len(lista.entradas)
             respuesta = QMessageBox.question(
                 self,
@@ -961,7 +977,8 @@ class VentanaPrincipal(QMainWindow):
         self.tabla.setUpdatesEnabled(False)
         try:
             for entrada in lista.entradas:
-                self._encolar(entrada.titulo, entrada.url, carpeta, formato, es_video=True)
+                self._encolar(entrada.titulo, entrada.url, carpeta, formato, es_video=True,
+                              empezar=empezar)
         finally:
             # "finally" se ejecuta SIEMPRE, incluso si algo falla dentro del try:
             # así nunca se queda la tabla sin repintar.
@@ -1030,14 +1047,62 @@ class VentanaPrincipal(QMainWindow):
 
     # ---- Slots: se ejecutan en el hilo principal, así que AQUÍ sí podemos tocar la tabla ----
 
+    def _buscar_yt_dlp(self, manual: bool = False) -> None:
+        """¿Hay un yt-dlp nuevo? (En otro hilo.) manual=True: desde el menú Ayuda, y
+        entonces también dice si ya está al día o si falló."""
+        if self.hilo_actualizacion is not None and self.hilo_actualizacion.isRunning():
+            return
+        hilo = HiloActualizacion(self.version_yt_dlp)
+        hilo.actualizado.connect(self.al_actualizar_yt_dlp)
+        if manual:
+            hilo.al_dia.connect(lambda: QMessageBox.information(
+                self, tr("Actualizaciones"), tr("yt-dlp está al día ({version}).", version=self.version_yt_dlp)
+                if not self.boton_reiniciar.isVisible() else
+                tr("Ya está descargado un yt-dlp nuevo: pulsa «Reiniciar» para usarlo.")))
+            hilo.fallido.connect(lambda error: QMessageBox.warning(
+                self, tr("Actualizaciones"), tr('No se pudo buscar actualizaciones de yt-dlp: {error}', error=error)))
+        else:
+            hilo.al_dia.connect(lambda: self.statusBar().showMessage(tr("yt-dlp está al día"), 5000))
+            hilo.fallido.connect(lambda error: self.statusBar().showMessage(
+                tr('No se pudo buscar actualizaciones de yt-dlp: {error}', error=error), 8000))
+        self.hilo_actualizacion = hilo
+        hilo.start()
+
     def al_actualizar_yt_dlp(self, version: str) -> None:
-        # La versión en uso no cambia hasta reiniciar (ver actualizador.py), así que
-        # lo decimos claramente en vez de fingir que ya está aplicada.
-        self.etiqueta_version.setText(tr('{actual} → {version} al reiniciar', actual=self.etiqueta_version.text(), version=version))
+        # La versión en uso no cambia hasta reiniciar (ver actualizador.py): lo decimos
+        # claramente y damos un botón para reiniciar ya, en vez de esperar al próximo día.
+        self.etiqueta_version.setText(tr('{actual} → {version} al reiniciar',
+                                         actual=f"yt-dlp {self.version_yt_dlp}", version=version))
+        self.boton_reiniciar.setText(tr("⟳ Reiniciar para usar yt-dlp {version}", version=version))
+        self.boton_reiniciar.setVisible(True)
         self.statusBar().showMessage(
             tr('yt-dlp {version} descargado. Se usará la próxima vez que abras el '
                'programa.',
                version=version), 10000)
+        if self.bandeja is not None and not self.isActiveWindow():
+            self.bandeja.avisar(tr("yt-dlp actualizado"), tr(
+                "Se descargó yt-dlp {version} (arregla cambios de YouTube y otras webs). "
+                "Reinicia el Descargador para usarlo.", version=version))
+
+    def reiniciar(self) -> None:
+        """Cierra el programa y lo vuelve a abrir (p. ej. para usar un yt-dlp nuevo). La
+        copia nueva espera a que esta termine de cerrarse (ver --esperar en main.py)."""
+        if self.hilos or self.cola or self.reintentar_en:
+            respuesta = QMessageBox.question(
+                self, tr("Reiniciar"), tr("Hay descargas pendientes. Se detendrán y podrás seguir "
+                                          "con «Reintentar» al volver.\n\n¿Reiniciar ahora?"))
+            if respuesta != QMessageBox.Yes:
+                return
+        # Con el .exe, el programa es el propio .exe; con "python main.py", Python + main.py.
+        argumentos = [] if EMPAQUETADO else [str(Path(sys.argv[0]).resolve())]
+        argumentos += ["--esperar", str(os.getpid())]
+        if not self.isVisible():
+            argumentos.append(instalacion.ARGUMENTO_MINIMIZADO)    # estaba en la bandeja
+        if not QProcess.startDetached(sys.executable, argumentos):
+            QMessageBox.warning(self, tr("Reiniciar"), tr("No se pudo volver a abrir el programa: "
+                                                          "ábrelo tú cuando se cierre."))
+        self.forzar_salida = True
+        self.salir()
 
     def al_progresar(self, id_descarga: int, p: Progreso) -> None:
         fila = self._fila_de(id_descarga)
@@ -1428,7 +1493,8 @@ class VentanaPrincipal(QMainWindow):
         for hilo in list(self.descompresiones.values()):
             hilo.wait()
         otros = [h for h in (self.hilo_formatos, self.hilo_version) if h is not None]
-        for hilo in [self.hilo_actualizacion, *self.hilos_analisis, *self.capturador.hilos, *otros]:
+        actualizacion = [self.hilo_actualizacion] if self.hilo_actualizacion is not None else []
+        for hilo in [*actualizacion, *self.hilos_analisis, *self.capturador.hilos, *otros]:
             _esperar_o_cortar(hilo)
         if self.bandeja is not None:
             self.bandeja.hide()

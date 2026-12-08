@@ -74,6 +74,14 @@ def main() -> int:
             "solo con la versión nueva (suele tardar menos de un minuto)."))
         return 0
 
+    # Reinicio (p. ej. para usar un yt-dlp nuevo): la copia anterior aún se está cerrando.
+    # La esperamos; si no, "una sola copia abierta" creería que sigue ahí.
+    if "--esperar" in sys.argv:
+        try:
+            instalacion.esperar_a_que_termine(int(sys.argv[sys.argv.index("--esperar") + 1]))
+        except (IndexError, ValueError):
+            pass
+
     # ¿Ya hay una copia abierta? Le pedimos que se muestre y esta no abre nada más.
     instancia = InstanciaUnica()
     if instancia.avisar_a_la_primera():
