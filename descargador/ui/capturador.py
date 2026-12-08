@@ -256,9 +256,13 @@ class PanelCapturador(QWidget):
 
         # Los archivos partidos en volúmenes (peli.part1.rar, part2...) van cada uno a su
         # propio paquete, para marcarlos o desmarcarlos de una vez. El resto, al principal.
-        grupos, resto = agrupar_volumenes(captura.enlaces)
-        if resto:
-            grupos.insert(0, (captura.titulo, resto))
+        if captura.grupos:
+            # Ya viene repartida (las secciones de un canal): un paquete por sección.
+            grupos = list(captura.grupos)
+        else:
+            grupos, resto = agrupar_volumenes(captura.enlaces)
+            if resto:
+                grupos.insert(0, (captura.titulo, resto))
 
         self.arbol.blockSignals(True)   # sin avisos de itemChanged mientras montamos
         filas: list[QTreeWidgetItem | None] = [None] * len(captura.enlaces)

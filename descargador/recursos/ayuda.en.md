@@ -50,9 +50,16 @@ If the link is a video inside a playlist (`watch?v=…&list=…`), the program a
 
 ## Playlists and channels
 
-Paste the link of a YouTube playlist or channel. The program reads the index (without downloading anything yet), tells you how many videos it has and, if you accept, adds **each video as its own download**, in a subfolder named after the playlist.
+Paste the link of a YouTube playlist. The program reads the index (without downloading anything yet), tells you how many videos it has and, if you accept, adds **each video as its own download**, in a subfolder named after the playlist.
 
 Private or deleted videos in the playlist are skipped automatically.
+
+**Channels:** paste the link of a channel (`youtube.com/@name`) in the **Link grabber** and you will see **one package per section**: **Videos**, **Shorts**, **Live** and **Playlists** (the ones the channel has). Check what you want:
+
+- Videos go to `Channel\Videos`, `Channel\Shorts`…
+- Each **playlist** is one row: when added, its videos are read and go to `Channel\Playlist name`.
+
+If you paste a specific tab (`youtube.com/@name/videos`), it is treated as a normal playlist.
 
 ## Subtitles, cover art and cookies
 
@@ -225,9 +232,9 @@ In **Options → Appearance → Theme**:
 
 ## Updates
 
-- **yt-dlp** (the video engine) updates itself: on startup, the program looks for a new version and uses it from the next start. Keeping it up to date is important, because video websites change often.
+- **yt-dlp** (the video engine) updates itself: the program looks for a new version **on startup and every 6 hours**. When it downloads one, **"⟳ Restart to use yt-dlp X"** appears at the bottom in the status bar (and a notification): click it and the program closes and opens again with the new version. Keeping it up to date is important: **when YouTube changes something, videos stop being detected until yt-dlp publishes a fix** (it usually takes a day or two), and this way you get it as soon as it is out. **Deno** and **FFmpeg** are updated with each new version of the program itself.
 - **The program itself**: if there is a new version, **"⬆ Version X available"** appears at the bottom, in the status bar. Clicking it shows what's new and the **Update now** button: the program downloads the new version (the installer if you installed it, the `.zip` if it is portable), checks that it arrived correctly, closes, updates and opens again. If you installed it, you will see the **installer's progress window**: wait until it finishes (do not open the program in the meantime; if you do, it will tell you it is being installed). When it opens it says **"Updated to version X"**; if something failed, it tells you why and where the log is.
-- **Help → Check for updates now…** checks right away.
+- **Help → Check for updates now…** checks right away for the program **and yt-dlp**.
 - **Help → Check for updates on startup** turns the automatic check on startup on or off.
 
 ## Keyboard shortcuts

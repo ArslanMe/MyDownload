@@ -120,6 +120,28 @@ def registrar_protocolo(exe: Path) -> None:
         pass   # sin esto solo falla "abrir el programa desde la extensión"
 
 
+def esperar_a_que_termine(pid: int, segundos: float = 20) -> None:
+    """Espera (como mucho `segundos`) a que termine el proceso `pid`. Lo usa el programa
+    al reiniciarse: la copia nueva espera a que la vieja acabe de cerrarse."""
+    import time
+    if sys.platform == "win32":
+        import ctypes
+        sincronizar = 0x00100000            # SYNCHRONIZE: permiso para "esperar a" un proceso
+        manejador = ctypes.windll.kernel32.OpenProcess(sincronizar, False, pid)
+        if manejador:                       # 0 = ya no existe (o no se pudo abrir)
+            ctypes.windll.kernel32.WaitForSingleObject(manejador, int(segundos * 1000))
+            ctypes.windll.kernel32.CloseHandle(manejador)
+        return
+    import os
+    limite = time.monotonic() + segundos
+    while time.monotonic() < limite:
+        try:
+            os.kill(pid, 0)                 # la señal 0 no hace nada: solo pregunta "¿existes?"
+        except OSError:
+            return
+        time.sleep(0.2)
+
+
 def reparar_inicio(exe: Path) -> None:
     """Si el inicio con Windows está activado pero apunta a otro sitio (moviste la carpeta
     del portable, o se instaló en otra), lo corregimos para que apunte a ESTE .exe."""

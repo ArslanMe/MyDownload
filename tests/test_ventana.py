@@ -804,3 +804,52 @@ def test_avisa_si_la_actualizacion_fallo(ventana, monkeypatch):
     ventana.informar_actualizacion("error 5")
     esperar(lambda: avisos)
     assert "código 5" in avisos[0] and "registro" in avisos[0]
+
+
+def test_canal_en_el_capturador_y_lista_sin_preguntar(ventana, monkeypatch):
+    from PySide6.QtWidgets import QTreeWidgetItem
+    from descargador.motor.capturador import TIPO_LISTA, Captura, Enlace
+
+    videos = [Enlace(f"https://www.youtube.com/watch?v=v{n:010d}", f"Vídeo {n}", "Vídeo web",
+                     "youtube.com", carpeta_relativa="Vídeos") for n in (1, 2)]
+    lista = Enlace("https://www.youtube.com/playlist?list=PLuno", "Recetas", TIPO_LISTA,
+                   "youtube.com", disponible=True)
+    captura = Captura("Mi Canal", [*videos, lista], es_lista=True,
+                      grupos=[("Mi Canal · Vídeos (2)", [0, 1]), ("Mi Canal · Listas (1)", [2])])
+    panel = ventana.capturador
+    provisional = QTreeWidgetItem(["…"])
+    panel.arbol.addTopLevelItem(provisional)
+
+    class HiloFalso:          # lo que el panel espera de un hilo de análisis
+        def detener(self):
+            pass
+    panel._al_capturar(HiloFalso(), captura, provisional)
+    assert [panel.arbol.topLevelItem(i).text(0) for i in range(panel.arbol.topLevelItemCount())] == \
+        ["Mi Canal · Vídeos (2)", "Mi Canal · Listas (1)"]
+
+    leidas = []
+    monkeypatch.setattr(ventana, "_leer_lista", lambda url, carpeta, formato, preguntar=True, empezar=True:
+                        leidas.append((url, carpeta, preguntar, empezar)))
+    antes = set(ventana.descargas)
+    panel.anadir_marcados()
+    nuevas = [ventana.descargas[i] for i in set(ventana.descargas) - antes]
+    assert sorted(d.nombre for d in nuevas) == ["Vídeo 1", "Vídeo 2"]
+    assert all(Path(d.carpeta) == ventana.carpeta / "Mi Canal" / "Vídeos" for d in nuevas)
+    # La lista no se añade como un vídeo: se lee (sin preguntar) hacia "Mi Canal".
+    assert leidas == [(lista.url, ventana.carpeta / "Mi Canal", False, False)]
+
+
+def test_yt_dlp_nuevo_y_reiniciar(ventana, monkeypatch):
+    from PySide6.QtCore import QProcess
+
+    ventana.al_actualizar_yt_dlp("2099.1.1")
+    assert ventana.boton_reiniciar.isVisible() or not ventana.isVisible()
+    assert "2099.1.1" in ventana.boton_reiniciar.text()
+    assert "2099.1.1" in ventana.etiqueta_version.text()
+    lanzados, salidas = [], []
+    monkeypatch.setattr(QProcess, "startDetached", staticmethod(lambda prog, args: lanzados.append(args) or True))
+    monkeypatch.setattr(ventana, "salir", lambda: salidas.append(1))
+    ventana.reiniciar()
+    (argumentos,) = lanzados
+    assert "--esperar" in argumentos and str(__import__("os").getpid()) in argumentos
+    assert salidas == [1]
